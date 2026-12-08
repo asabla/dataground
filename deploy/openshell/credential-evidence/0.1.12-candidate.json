@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "dataground.dev.openshell-credential-evidence-candidate/v1",
+  "status": "pending-live-evidence",
+  "productionCertifiable": false,
+  "governedWorkerEligible": false,
+  "openShellVersion": "0.1.12",
+  "openShellCommit": "2b9b535669d7348d109ca3193a8114eb30d53435",
+  "runtime": {
+    "name": "codex",
+    "version": "0.117.0"
+  },
+  "images": {
+    "gateway": "quay.io/ai-openshell/gateway@sha256:c171c95261db6e0d9e245057f21b70896ac9c435d2bc383415914ee72fab3a8c",
+    "sandboxRuntime": "quay.io/ai-openshell/sandbox@sha256:df6123b3de3b546e669165facec25e66fd949da08ba458effb90e48746f20362",
+    "supervisor": "quay.io/ai-openshell/supervisor@sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f",
+    "workload": "ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:aeef1c63f00e2913ea002ccb3aaf925f338b5c5d70e63576f0d95c16a138044e"
+  },
+  "inputs": {
+    "releaseManifest": {
+      "path": "deploy/openshell/local/release.json",
+      "sha256": "16514493d337562f6ba8c6b38169328a6bb71c771e96aabb329293d75a22d4fa"
+    },
+    "developmentCompose": {
+      "path": "deploy/openshell/local/docker-compose.yml",
+      "sha256": "3194e2ed3d03e7d4b96539cc7b29ec58846bdb5927ce10bb45a2ca8228e9f0cd"
+    },
+    "developmentGatewayConfig": {
+      "path": "deploy/openshell/local/gateway.toml",
+      "sha256": "44dd2be302fa53d345146a393202418395c868a7e70cfc36e330501ea0152dae"
+    },
+    "developmentProviderProfile": {
+      "path": "deploy/openshell/local/providers/dataground-codex-chatgpt.yaml",
+      "sha256": "80e0ea5f51b6e33247f3e18f77c1645ab802a92c451ec016add35c794a1061c1"
+    },
+    "denyAllPolicy": {
+      "path": "deploy/openshell/local/deny-all.yaml",
+      "sha256": "8f8914de5a53d8d125da742c80c5735ab05d76e84e11b9833a0c71af00a4084f"
+    },
+    "strictPolicy": {
+      "path": "deploy/openshell/codex-compatibility/rosetta-runtime-policy.yaml",
+      "sha256": "a1d56c0470c3264c4c37183352d783ebb67911d92ef2eb6ec5f7c76c61f69f39"
+    }
+  },
+  "qualification": {
+    "credentialSource": "synthetic-only",
+    "requiredChecks": [
+      "sandbox-process",
+      "sandbox-environment",
+      "sandbox-filesystem",
+      "provider-arguments",
+      "gateway-logs",
+      "sandbox-logs",
+      "runtime-errors"
+    ],
+    "requiredCleanup": [
+      "sandbox",
+      "provider",
+      "workspace",
+      "gateway"
+    ],
+    "requiredBeforeAcceptance": [
+      "dedicated-run-owned-topology",
+      "release-specific-verifier",
+      "complete-live-coverage",
+      "confirmed-cleanup",
+      "reviewed-evidence-provenance"
+    ]
+  }
+}
