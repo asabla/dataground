@@ -1,6 +1,7 @@
 import { Button, DataTable, type DataTableSort, SelectField, StatusBadge } from "@dataground/ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { DataGroundClient } from "../contracts/client";
+import { compareTimestamps } from "../contracts/timestamps";
 import {
   type ApprovalFailure,
   type InvocationApproval,
@@ -137,7 +138,7 @@ export function ApprovalDiscoveryWorkflow({
     .sort(
       (left, right) =>
         (sort.direction === "descending" ? -1 : 1) *
-        (Date.parse(left.createdAt) - Date.parse(right.createdAt)),
+        compareTimestamps(left.createdAt, right.createdAt),
     );
   return (
     <section aria-labelledby={titleId} className="invocation-history">

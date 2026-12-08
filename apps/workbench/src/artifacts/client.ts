@@ -1,5 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import { isTimestamp } from "../contracts/timestamps";
 
 interface InvocationArtifactMetadata {
   createdAt: string;
@@ -58,7 +59,6 @@ const digestPattern = /^sha256:[0-9a-f]{64}$/u;
 const errorCodePattern = /^[A-Z][A-Z0-9_]{2,63}$/u;
 const labelKeyPattern = /^[a-z][a-z0-9._/-]{0,62}$/u;
 const statePattern = /^[a-z][a-z0-9-]{0,63}$/u;
-const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -70,12 +70,6 @@ function boundedString(value: unknown, maximum: number, pattern?: RegExp): value
     value.length > 0 &&
     value.length <= maximum &&
     (pattern === undefined || pattern.test(value))
-  );
-}
-
-function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" && timestampPattern.test(value) && !Number.isNaN(Date.parse(value))
   );
 }
 

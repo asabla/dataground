@@ -1,5 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 
 type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
 
@@ -134,7 +135,7 @@ export async function retireServiceRevision(
       retired.metadata.generation !== expected.metadata.generation + 1 ||
       retired.metadata.createdAt !== expected.metadata.createdAt ||
       retired.metadata.createdBy !== expected.metadata.createdBy ||
-      Date.parse(retired.metadata.updatedAt) < Date.parse(expected.metadata.updatedAt) ||
+      compareTimestamps(retired.metadata.updatedAt, expected.metadata.updatedAt) < 0 ||
       retired.publishedAt !== expected.publishedAt ||
       retired.revisionNumber !== expected.revisionNumber ||
       retired.runtimeProfile !== expected.runtimeProfile ||
@@ -178,7 +179,6 @@ const patterns = {
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
   revisionId: /^rev_[0-9a-z]{20,32}$/u,
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
-  timestamp: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -196,12 +196,6 @@ function boundedString(value: unknown, maximum: number, pattern?: RegExp): value
 
 function isPositiveInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 1;
-}
-
-function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" && patterns.timestamp.test(value) && !Number.isNaN(Date.parse(value))
-  );
 }
 
 function canonicalJSON(value: unknown): string | undefined {
@@ -295,7 +289,7 @@ function decodeRevision(
     !isPositiveInteger(metadata.version) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
-    Date.parse(metadata.updatedAt) < Date.parse(metadata.createdAt) ||
+    compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
     !boundedString(metadata.createdBy, 128) ||
     value.serviceId !== serviceId ||
     !isPositiveInteger(value.revisionNumber) ||
@@ -352,7 +346,7 @@ function decodeRevisionHistory(
     !isPositiveInteger(metadata.version) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
-    Date.parse(metadata.updatedAt) < Date.parse(metadata.createdAt) ||
+    compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
     !boundedString(metadata.createdBy, 128) ||
     value.serviceId !== serviceId ||
     !isPositiveInteger(value.revisionNumber) ||
@@ -374,8 +368,8 @@ function decodeRevisionHistory(
     (state === "draft" && publishedAt !== undefined) ||
     (state !== "draft" &&
       (!isTimestamp(publishedAt) ||
-        Date.parse(publishedAt) < Date.parse(metadata.createdAt) ||
-        Date.parse(publishedAt) > Date.parse(metadata.updatedAt)))
+        compareTimestamps(publishedAt, metadata.createdAt) < 0 ||
+        compareTimestamps(publishedAt, metadata.updatedAt) > 0))
   ) {
     return undefined;
   }

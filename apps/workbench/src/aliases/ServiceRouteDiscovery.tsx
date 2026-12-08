@@ -1,6 +1,7 @@
 import { Button, DataTable, type DataTableSort, TextField } from "@dataground/ui";
 import { useCallback, useEffect, useId, useReducer, useRef, useState } from "react";
 import type { DataGroundClient } from "../contracts/client";
+import { compareTimestamps } from "../contracts/timestamps";
 import {
   listServiceAliases,
   type ServiceAliasReadScope,
@@ -148,7 +149,7 @@ export function ServiceRouteDiscovery({
                   (sort.direction === "ascending" ? 1 : -1) *
                   (sort.column === "name"
                     ? a.name.localeCompare(b.name)
-                    : Date.parse(a.metadata.updatedAt) - Date.parse(b.metadata.updatedAt)),
+                    : compareTimestamps(a.metadata.updatedAt, b.metadata.updatedAt)),
               )}
             getRowId={(alias) => alias.metadata.id}
             getRowLabel={(alias) => alias.name}

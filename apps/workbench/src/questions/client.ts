@@ -1,5 +1,10 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import {
+  compareTimestamps,
+  durationAtMostMilliseconds,
+  isTimestamp,
+} from "../contracts/timestamps";
 
 export type InvocationQuestion = components["schemas"]["InvocationQuestion"];
 export type QuestionAnswer = components["schemas"]["QuestionAnswer"];
@@ -23,7 +28,6 @@ export type QuestionResult =
 const questionPath =
   "/v1/isolation-domains/{isolationDomainId}/invocations/{invocationId}/questions/{questionId}";
 const itemID = /^[a-z][a-z0-9_]{0,63}$/u;
-const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -32,9 +36,6 @@ function keys(value: Record<string, unknown>, allowed: string[]) {
 }
 function id(value: unknown, prefix: string) {
   return typeof value === "string" && new RegExp(`^${prefix}_[0-9a-z]{20,32}$`, "u").test(value);
-}
-function time(value: unknown): value is string {
-  return typeof value === "string" && timestamp.test(value) && Number.isFinite(Date.parse(value));
 }
 function text(value: unknown, maximum: number, empty = false): value is string {
   return (
@@ -185,12 +186,12 @@ export function matchesQuestion(
     !id(value.serviceId, "svc") ||
     !id(value.revisionId, "rev") ||
     !validQuestionPrompts(value.questions) ||
-    !time(value.createdAt) ||
-    !time(value.updatedAt) ||
-    !time(value.expiresAt) ||
-    Date.parse(value.updatedAt) < Date.parse(value.createdAt) ||
-    Date.parse(value.expiresAt) <= Date.parse(value.createdAt) ||
-    Date.parse(value.expiresAt) - Date.parse(value.createdAt) > 900000
+    !isTimestamp(value.createdAt) ||
+    !isTimestamp(value.updatedAt) ||
+    !isTimestamp(value.expiresAt) ||
+    compareTimestamps(value.updatedAt, value.createdAt) < 0 ||
+    compareTimestamps(value.expiresAt, value.createdAt) <= 0 ||
+    !durationAtMostMilliseconds(value.createdAt, value.expiresAt, 900000)
   )
     return false;
   if (
@@ -203,10 +204,10 @@ export function matchesQuestion(
   if (
     answered &&
     (!text(value.answeredBy, 256) ||
-      !time(value.answeredAt) ||
-      Date.parse(value.answeredAt) < Date.parse(value.createdAt) ||
-      Date.parse(value.answeredAt) >= Date.parse(value.expiresAt) ||
-      Date.parse(value.answeredAt) > Date.parse(value.updatedAt))
+      !isTimestamp(value.answeredAt) ||
+      compareTimestamps(value.answeredAt, value.createdAt) < 0 ||
+      compareTimestamps(value.answeredAt, value.expiresAt) >= 0 ||
+      compareTimestamps(value.answeredAt, value.updatedAt) > 0)
   )
     return false;
   if (
@@ -218,9 +219,9 @@ export function matchesQuestion(
   const closed = ["closed", "expired", "delivery_unknown"].includes(value.state);
   if (closed) {
     if (
-      !time(value.closedAt) ||
-      Date.parse(value.closedAt) < Date.parse(value.createdAt) ||
-      Date.parse(value.closedAt) > Date.parse(value.updatedAt) ||
+      !isTimestamp(value.closedAt) ||
+      compareTimestamps(value.closedAt, value.createdAt) < 0 ||
+      compareTimestamps(value.closedAt, value.updatedAt) > 0 ||
       ![
         "expired",
         "runtime-request-cleared",
@@ -232,7 +233,7 @@ export function matchesQuestion(
       return false;
     if (
       value.state === "expired" &&
-      (value.closeReason !== "expired" || Date.parse(value.closedAt) < Date.parse(value.expiresAt))
+      (value.closeReason !== "expired" || compareTimestamps(value.closedAt, value.expiresAt) < 0)
     )
       return false;
     if (value.state !== "delivery_unknown" && value.version !== (answered ? 3 : 2)) return false;
@@ -405,12 +406,12 @@ function matchesQuestionSummary(
     id(value.id, "qst") &&
     value.isolationDomainId === reference.isolationDomainId &&
     value.invocationId === reference.invocationId &&
-    time(value.createdAt) &&
-    time(value.updatedAt) &&
-    time(value.expiresAt) &&
-    Date.parse(value.updatedAt) >= Date.parse(value.createdAt) &&
-    Date.parse(value.expiresAt) > Date.parse(value.createdAt) &&
-    Date.parse(value.expiresAt) - Date.parse(value.createdAt) <= 900000 &&
+    isTimestamp(value.createdAt) &&
+    isTimestamp(value.updatedAt) &&
+    isTimestamp(value.expiresAt) &&
+    compareTimestamps(value.updatedAt, value.createdAt) >= 0 &&
+    compareTimestamps(value.expiresAt, value.createdAt) > 0 &&
+    durationAtMostMilliseconds(value.createdAt, value.expiresAt, 900000) &&
     typeof value.state === "string" &&
     Object.hasOwn(questionVersions, value.state) &&
     (questionVersions[value.state]?.includes(value.version as number) ?? false)

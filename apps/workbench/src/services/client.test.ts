@@ -274,3 +274,23 @@ it("accepts sub-millisecond creation order and rejects reversed or incorrect ID 
     assert.equal((await listAgentServices(api, isolationDomainId)).ok, accepted);
   }
 });
+
+it("rejects impossible calendar dates and reversed sub-millisecond metadata", async () => {
+  for (const metadata of [
+    { ...service.metadata, createdAt: "2026-02-30T12:00:00Z" },
+    {
+      ...service.metadata,
+      createdAt: "2026-08-14T12:00:00.000002Z",
+      updatedAt: "2026-08-14T12:00:00.000001Z",
+    },
+  ]) {
+    const client = {
+      GET: async () => ({
+        data: { items: [{ ...service, metadata }] },
+        response: new Response(null, { status: 200 }),
+      }),
+    } as unknown as DataGroundClient;
+    const result = await listAgentServices(client, isolationDomainId);
+    assert.equal(result.ok, false);
+  }
+});

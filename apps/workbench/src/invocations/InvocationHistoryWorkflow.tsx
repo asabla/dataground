@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useReducer, useRef, useState } from "rea
 import type { InvocationApprovalReference } from "../approvals";
 import type { InvocationArtifactReference } from "../artifacts";
 import type { DataGroundClient } from "../contracts/client";
+import { compareTimestamps } from "../contracts/timestamps";
 import type { InvocationQuestionReference } from "../questions";
 import {
   type AgentServiceInvocationTarget,
@@ -343,7 +344,7 @@ function InvocationHistorySession({
                 .sort(
                   (a, b) =>
                     (sort.direction === "ascending" ? 1 : -1) *
-                    (Date.parse(a.metadata.createdAt) - Date.parse(b.metadata.createdAt) ||
+                    (compareTimestamps(a.metadata.createdAt, b.metadata.createdAt) ||
                       a.metadata.id.localeCompare(b.metadata.id)),
                 )}
               getRowId={(item) => item.metadata.id}
