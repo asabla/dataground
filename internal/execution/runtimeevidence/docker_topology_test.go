@@ -81,6 +81,29 @@ func (runner *fakeDockerTopologyRunner) Run(
 	return []byte(result.output), result.err
 }
 
+func TestRuntimeTopologyInitializationStopsAtDirectoryFailure(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	workspace := &runtimeTopologyWorkspace{
+		statePath:   filepath.Join(root, "state"),
+		jwtPath:     filepath.Join(root, runtimeTopologyJWTDirectory),
+		composePath: filepath.Join(root, "compose.yml"),
+		gatewayPath: filepath.Join(root, "gateway.toml"),
+	}
+	// Simulate a normal filesystem setup failure in the first stage.
+	if err := os.Mkdir(workspace.statePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.initialize([]byte("compose"), []byte("gateway")); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("initialize error = %v, want directory creation error", err)
+	}
+	for _, path := range []string{workspace.jwtPath, workspace.composePath, workspace.gatewayPath} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("later initialization stage ran: %s", filepath.Base(path))
+		}
+	}
+}
+
 func TestDockerTopologyStartsExactProjectAndObservesCleanup(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "must-not-cross")
 	containerID := strings.Repeat("a", 64)
