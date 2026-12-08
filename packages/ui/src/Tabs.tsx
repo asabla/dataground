@@ -35,7 +35,12 @@ export function Tabs({ label, items, selectedId, onSelectionChange }: TabsProps)
     >
       <TabList aria-label={label} className="dg-tabs__list">
         {items.map((item) => (
-          <Tab key={item.id} id={item.id} isDisabled={item.isDisabled} className="dg-tabs__tab">
+          <Tab
+            key={item.id}
+            id={item.id}
+            {...(item.isDisabled === undefined ? {} : { isDisabled: item.isDisabled })}
+            className="dg-tabs__tab"
+          >
             {item.label}
           </Tab>
         ))}

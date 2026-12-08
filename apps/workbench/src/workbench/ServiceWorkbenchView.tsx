@@ -15,7 +15,7 @@ import { isServiceTab, type ServiceTab, type WorkbenchView } from "./navigation"
 interface ServiceWorkbenchViewProps {
   active: boolean;
   runRefreshGeneration?: number;
-  runLocation?: RunLocation;
+  runLocation?: RunLocation | undefined;
   onRunNavigate: (location: RunLocation) => void;
   client: DataGroundClient;
   isolationDomainId: string;
@@ -24,13 +24,13 @@ interface ServiceWorkbenchViewProps {
   commandTab: ServiceTab;
   nextAction: string;
   openedService: AgentServiceResource;
-  openedRevision?: ServiceRevisionResource;
-  selectedHistory?: ServiceRevisionHistoryResource;
-  openedAlias?: ServiceAliasResource;
-  retirementRevision?: ServiceRevisionHistoryResource;
-  withdrawalAlias?: ServiceAliasResource;
+  openedRevision?: ServiceRevisionResource | undefined;
+  selectedHistory?: ServiceRevisionHistoryResource | undefined;
+  openedAlias?: ServiceAliasResource | undefined;
+  retirementRevision?: ServiceRevisionHistoryResource | undefined;
+  withdrawalAlias?: ServiceAliasResource | undefined;
   revisionListLoading: boolean;
-  revisionListError?: ServiceRevisionFailure;
+  revisionListError?: ServiceRevisionFailure | undefined;
   aliasReadLoading: boolean;
   aliasReadError?: unknown;
   readStatus: ReactNode;
@@ -44,7 +44,7 @@ interface ServiceWorkbenchViewProps {
   withdrawalPanel: ReactNode;
   retirementPanel: ReactNode;
   selectTab: (tab: ServiceTab) => void;
-  backLabel?: string;
+  backLabel?: string | undefined;
   onBack: () => void;
   onCreateRevision: () => void;
 }

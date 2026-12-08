@@ -17,14 +17,14 @@ export interface AuditRecordSummary {
 export interface ResourceAuditProps {
   title: string;
   resourceId: string;
-  items?: AuditRecordSummary[];
-  receiptId?: string;
-  isLoading?: boolean;
+  items?: AuditRecordSummary[] | undefined;
+  receiptId?: string | undefined;
+  isLoading?: boolean | undefined;
   hasNextPage?: boolean;
-  error?: { message: string; correlationId?: string };
-  onRead?: () => void;
+  error?: { message: string; correlationId?: string } | undefined;
+  onRead?: (() => void) | undefined;
   onNext?: () => void;
-  onHide?: () => void;
+  onHide?: (() => void) | undefined;
 }
 const sourceLabels = {
   lifecycle: "Lifecycle",

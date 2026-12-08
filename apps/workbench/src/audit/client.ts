@@ -166,7 +166,10 @@ function failure(status: number, value: unknown): ResourceAuditRead {
                 "RESOURCE_AUDIT_UNAVAILABLE",
                 "Audit records are unavailable for this connection. Try again later.",
               ];
-  return { ok: false, error: { code, message, correlationId } };
+  return {
+    ok: false,
+    error: { code, message, ...(correlationId === undefined ? {} : { correlationId }) },
+  };
 }
 export async function readResourceAudit(
   client: DataGroundClient,
@@ -189,7 +192,7 @@ export async function readResourceAudit(
                   isolationDomainId: reference.isolationDomainId,
                   invocationId: reference.resourceId,
                 },
-                query: { limit, cursor },
+                query: { limit, ...(cursor === undefined ? {} : { cursor }) },
               },
               cache: "no-store",
             },
@@ -202,7 +205,7 @@ export async function readResourceAudit(
                   isolationDomainId: reference.isolationDomainId,
                   revisionId: reference.resourceId,
                 },
-                query: { limit, cursor },
+                query: { limit, ...(cursor === undefined ? {} : { cursor }) },
               },
               cache: "no-store",
             },

@@ -10,8 +10,8 @@ const ISOLATION_DOMAIN_ID_PATTERN = /^iso_[0-9a-z]{20,32}$/u;
 const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9\-._~+/]+=*$/u;
 
 interface DevelopmentScopeErrors {
-  bearerToken?: string;
-  isolationDomainId?: string;
+  bearerToken?: string | undefined;
+  isolationDomainId?: string | undefined;
 }
 
 interface DevelopmentSession {

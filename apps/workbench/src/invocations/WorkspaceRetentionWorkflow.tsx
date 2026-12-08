@@ -15,10 +15,10 @@ export function WorkspaceRetentionStatus({
 }: {
   recovery?: ReactNode;
   readUnavailable?: boolean;
-  result?: RetentionRead;
+  result?: RetentionRead | undefined;
   loading: boolean;
   onRefresh: () => void;
-  onInspectArtifact?: (artifactId: string) => void;
+  onInspectArtifact?: ((artifactId: string) => void) | undefined;
 }) {
   const titleId = useId();
   if (result?.kind === "missing" && !recovery) return null;
@@ -128,13 +128,13 @@ export function WorkspaceRetentionWorkflow({
   onInspectArtifact,
   onRecoveryAccepted,
 }: {
-  onRecoveryAccepted?: () => void;
+  onRecoveryAccepted?: (() => void) | undefined;
   client: DataGroundClient;
   reference: InvocationReference;
   revision: number;
   active: boolean;
   confirmed?: boolean;
-  onInspectArtifact?: (artifactId: string) => void;
+  onInspectArtifact?: ((artifactId: string) => void) | undefined;
 }) {
   const { isolationDomainId, invocationId } = reference;
   const key = `${isolationDomainId}:${invocationId}:${revision}`;

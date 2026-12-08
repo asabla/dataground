@@ -17,11 +17,15 @@ describe("question client", () => {
     const reordered = {
       ...question,
       questions: question.questions.map((prompt) => ({
-        options: prompt.options?.map((option) => ({
-          description: option.description,
-          label: option.label,
-          id: option.id,
-        })),
+        ...(prompt.options === undefined
+          ? {}
+          : {
+              options: prompt.options.map((option) => ({
+                description: option.description,
+                label: option.label,
+                id: option.id,
+              })),
+            }),
         allowFreeText: prompt.allowFreeText,
         multiple: prompt.multiple,
         prompt: prompt.prompt,
@@ -35,7 +39,7 @@ describe("question client", () => {
         ...reordered,
         questions: reordered.questions.map((prompt) => ({
           ...prompt,
-          options: prompt.options?.toReversed(),
+          ...(prompt.options === undefined ? {} : { options: prompt.options.toReversed() }),
         })),
       }),
       false,

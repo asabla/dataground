@@ -102,7 +102,10 @@ describe("invocation event replay client", () => {
 
   it("preserves trusted event origin and refuses malformed origin instead of treating it as platform work", () => {
     for (const source of [undefined, "platform", "runtime"] as const) {
-      const value = { ...event(1, "lifecycle.succeeded"), source };
+      const value = {
+        ...event(1, "lifecycle.succeeded"),
+        ...(source === undefined ? {} : { source }),
+      };
       const result = parseInvocationEventStream(frame(value), reference);
       assert.ok(result.ok);
       assert.equal(result.events[0]?.source, source);

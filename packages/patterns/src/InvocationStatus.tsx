@@ -71,22 +71,22 @@ export interface InvocationStatusError {
 }
 
 export interface InvocationStatusProps {
-  compact?: boolean;
-  active?: boolean;
+  compact?: boolean | undefined;
+  active?: boolean | undefined;
   canCancel: boolean;
   cancellationConfirmationVisible?: boolean;
   cancellationRecovery?: boolean;
-  disabledReason?: string;
-  error?: InvocationStatusError;
-  invocation?: InvocationStatusResource;
-  isCancelling?: boolean;
-  isLoading?: boolean;
-  onConfirmCancellation?: () => void;
-  onDismissCancellation?: () => void;
-  onInspectArtifact?: (artifactId: string) => void;
-  onRefresh?: () => void;
+  disabledReason?: string | undefined;
+  error?: InvocationStatusError | undefined;
+  invocation?: InvocationStatusResource | undefined;
+  isCancelling?: boolean | undefined;
+  isLoading?: boolean | undefined;
+  onConfirmCancellation?: (() => void) | undefined;
+  onDismissCancellation?: (() => void) | undefined;
+  onInspectArtifact?: ((artifactId: string) => void) | undefined;
+  onRefresh?: (() => void) | undefined;
   onRequestCancellation?: () => void;
-  operation?: InvocationOperationResource;
+  operation?: InvocationOperationResource | undefined;
   reference: InvocationStatusReference;
 }
 

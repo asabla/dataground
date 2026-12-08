@@ -33,24 +33,24 @@ export interface AcceptedInvocation {
 }
 
 export interface InvocationComposerProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   autoFocusAlias?: boolean;
-  accepted?: AcceptedInvocation;
+  accepted?: AcceptedInvocation | undefined;
   alias: string;
   canInvoke: boolean;
-  disabledReason?: string;
-  error?: InvocationComposerError;
-  isSubmitting?: boolean;
+  disabledReason?: string | undefined;
+  error?: InvocationComposerError | undefined;
+  isSubmitting?: boolean | undefined;
   onAliasChange?: (value: string) => void;
-  onOpenInvocation?: () => void;
+  onOpenInvocation?: (() => void) | undefined;
   onStartAnotherRun?: () => void;
   onSubmit?: () => void;
   onValueChange?: (key: string, value: string) => void;
   recoveryPending?: boolean;
-  schema?: InvocationComposerSchema;
-  schemaError?: string;
+  schema?: InvocationComposerSchema | undefined;
+  schemaError?: string | undefined;
   target: { isolationDomainId: string; serviceId: string };
-  validationErrors?: Readonly<Record<string, string>>;
+  validationErrors?: Readonly<Record<string, string>> | undefined;
   values: Readonly<Record<string, string>>;
 }
 

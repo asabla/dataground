@@ -17,10 +17,10 @@ import { InvocationInspectionWorkflow } from "./InvocationInspectionWorkflow";
 import type { RunLocation, RunTab } from "./navigation";
 
 export interface InvocationHistoryWorkflowProps {
-  active?: boolean;
+  active?: boolean | undefined;
   refreshGeneration?: number;
   location?: RunLocation;
-  onNavigate?: (location: RunLocation) => void;
+  onNavigate?: ((location: RunLocation) => void) | undefined;
   onInspectionChange?: (inspecting: boolean) => void;
   client: DataGroundClient;
   target: AgentServiceInvocationTarget;
@@ -72,7 +72,7 @@ function InvocationHistorySession({
   const [locationRead, setLocationRead] = useState<{
     id: string;
     loading: boolean;
-    error?: InvocationFailure;
+    error?: InvocationFailure | undefined;
   }>();
   const locationGeneration = useRef(0);
   const desiredInvocation = location?.invocationId;
@@ -131,7 +131,7 @@ function InvocationHistorySession({
           correlationId,
           alias,
           state,
-          completedAt,
+          ...(completedAt === undefined ? {} : { completedAt }),
         };
         setOpened((current) =>
           current.some((item) => item.metadata.id === invocation.metadata.id)
@@ -455,10 +455,10 @@ function RunInspectionSession({
   client: DataGroundClient;
   invocation: InvocationSummaryResource;
   active: boolean;
-  selectedTab?: RunTab;
-  onSelectTab?: (tab: RunTab) => void;
-  artifactLocation?: { artifactId?: string };
-  onArtifactNavigate?: (artifactId?: string) => void;
+  selectedTab?: RunTab | undefined;
+  onSelectTab?: ((tab: RunTab) => void) | undefined;
+  artifactLocation?: { artifactId?: string | undefined } | undefined;
+  onArtifactNavigate?: ((artifactId?: string) => void) | undefined;
   onBack: () => void;
 }) {
   const titleId = useId();

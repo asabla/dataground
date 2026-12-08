@@ -21,13 +21,13 @@ interface ApprovalAttempt {
 }
 
 interface ApprovalWorkflowState {
-  approval?: InvocationApproval;
-  error?: ApprovalFailure;
-  errorContext?: "read" | "submission";
+  approval?: InvocationApproval | undefined;
+  error?: ApprovalFailure | undefined;
+  errorContext?: "read" | "submission" | undefined;
   loading: boolean;
   referenceKey: string;
-  recoveryAttempt?: ApprovalAttempt;
-  submitting?: ApprovalDecision;
+  recoveryAttempt?: ApprovalAttempt | undefined;
+  submitting?: ApprovalDecision | undefined;
 }
 
 type ApprovalWorkflowAction =
@@ -47,11 +47,11 @@ type ApprovalWorkflowAction =
     };
 
 export interface ApprovalWorkflowProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   canResolve: boolean;
   onResolved?: () => void;
   client: DataGroundClient;
-  initialApproval?: InvocationApproval;
+  initialApproval?: InvocationApproval | undefined;
   reference: InvocationApprovalReference;
   createIdempotencyKey?: () => string;
 }

@@ -15,7 +15,7 @@ import {
 } from "./client";
 
 export interface QuestionWorkflowProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   client: DataGroundClient;
   reference: InvocationQuestionReference;
   canAnswer: boolean;
@@ -27,10 +27,10 @@ interface AnswerAttempt {
   idempotencyKey: string;
 }
 interface State {
-  question?: InvocationQuestion;
+  question?: InvocationQuestion | undefined;
   drafts: Record<string, QuestionDraft>;
-  attempt?: AnswerAttempt;
-  error?: QuestionFailure;
+  attempt?: AnswerAttempt | undefined;
+  error?: QuestionFailure | undefined;
   loading: boolean;
   submitting: boolean;
   expired: boolean;

@@ -25,24 +25,24 @@ const approvalIdPattern = /^apr_[0-9a-z]{20,32}$/u;
 const artifactIdPattern = /^art_[0-9a-z]{20,32}$/u;
 
 export interface InvocationInspectionWorkflowProps {
-  active?: boolean;
-  selectedTab?: RunTab;
-  onSelectTab?: (tab: RunTab) => void;
+  active?: boolean | undefined;
+  selectedTab?: RunTab | undefined;
+  onSelectTab?: ((tab: RunTab) => void) | undefined;
   canCancelInvocation: boolean;
   canAnswerQuestion?: boolean;
   canResolveApproval: boolean;
   cancellationDisabledReason?: string;
   client: DataGroundClient;
-  onCloseQuestion?: () => void;
+  onCloseQuestion?: (() => void) | undefined;
   onCloseApproval: () => void;
   onCloseArtifact: () => void;
-  onInspectQuestion?: (reference: InvocationQuestionReference) => void;
+  onInspectQuestion?: ((reference: InvocationQuestionReference) => void) | undefined;
   onInspectApproval: (reference: InvocationApprovalReference) => void;
   onInspectArtifact: (reference: InvocationArtifactReference) => void;
   reference: InvocationReference;
-  selectedQuestion?: InvocationQuestionReference;
-  selectedApproval?: InvocationApprovalReference;
-  selectedArtifact?: InvocationArtifactReference;
+  selectedQuestion?: InvocationQuestionReference | undefined;
+  selectedApproval?: InvocationApprovalReference | undefined;
+  selectedArtifact?: InvocationArtifactReference | undefined;
 }
 
 export function isQuestionSelectedForInvocation(
@@ -113,7 +113,7 @@ export function InvocationInspectionWorkflow({
     client: DataGroundClient;
     scope: string;
     event: TimelineEvent;
-    artifactKey?: string;
+    artifactKey?: string | undefined;
   }>();
   const [retainedTab, setActiveTab] = useState<RunTab>("activity");
   const [questionRefresh, setQuestionRefresh] = useState(0);

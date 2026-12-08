@@ -50,7 +50,16 @@ function contentFailure(status: number, bytes: Uint8Array): ArtifactContentResul
   } catch {
     retryable = false;
   }
-  return { ok: false, error: { code, message, retryable, status, correlationId } };
+  return {
+    ok: false,
+    error: {
+      code,
+      message,
+      retryable,
+      status,
+      ...(correlationId === undefined ? {} : { correlationId }),
+    },
+  };
 }
 
 function preview(bytes: Uint8Array, mediaType: string): { text?: string; previewMessage?: string } {

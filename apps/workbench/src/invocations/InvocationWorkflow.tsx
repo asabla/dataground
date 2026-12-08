@@ -24,12 +24,12 @@ interface CancellationAttempt {
 interface InvocationWorkflowState {
   cancellationConfirmationVisible: boolean;
   cancelling: boolean;
-  error?: InvocationFailure;
-  errorContext?: "cancellation" | "operation" | "read";
-  invocation?: InvocationStatusResource;
+  error?: InvocationFailure | undefined;
+  errorContext?: "cancellation" | "operation" | "read" | undefined;
+  invocation?: InvocationStatusResource | undefined;
   loading: boolean;
-  operation?: InvocationOperationResource;
-  recoveryAttempt?: CancellationAttempt;
+  operation?: InvocationOperationResource | undefined;
+  recoveryAttempt?: CancellationAttempt | undefined;
   referenceKey: string;
 }
 
@@ -48,14 +48,14 @@ type InvocationWorkflowAction =
     };
 
 export interface InvocationWorkflowProps {
-  compact?: boolean;
-  active?: boolean;
+  compact?: boolean | undefined;
+  active?: boolean | undefined;
   renderDetails?: (details: { result: ReactNode; files: ReactNode }) => ReactNode;
   canCancel: boolean;
   client: DataGroundClient;
   createIdempotencyKey?: () => string;
-  disabledReason?: string;
-  onInspectArtifact?: (reference: InvocationArtifactReference) => void;
+  disabledReason?: string | undefined;
+  onInspectArtifact?: ((reference: InvocationArtifactReference) => void) | undefined;
   reference: InvocationReference;
 }
 

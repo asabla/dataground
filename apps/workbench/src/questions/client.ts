@@ -242,7 +242,10 @@ function failure(
   retryable = false,
   status?: number,
 ): QuestionResult {
-  return { ok: false, error: { code, message, retryable, status } };
+  return {
+    ok: false,
+    error: { code, message, retryable, ...(status === undefined ? {} : { status }) },
+  };
 }
 function failed(error: unknown, status: number): QuestionResult {
   const problem = isRecord(error) && isRecord(error.error) ? error.error : undefined;
@@ -261,7 +264,9 @@ function failed(error: unknown, status: number): QuestionResult {
         typeof problem?.code === "string" && /^[A-Z][A-Z0-9_]{0,127}$/u.test(problem.code)
           ? problem.code
           : "WORKBENCH_INVALID_RESPONSE",
-      correlationId: id(problem?.correlationId, "cor") ? String(problem?.correlationId) : undefined,
+      ...(id(problem?.correlationId, "cor")
+        ? { correlationId: String(problem?.correlationId) }
+        : {}),
       message:
         messages[status] ??
         "DataGround could not confirm the question state. Refresh before retrying.",

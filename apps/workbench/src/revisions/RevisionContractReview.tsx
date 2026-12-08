@@ -10,7 +10,13 @@ interface RevisionContractReviewProps {
   revision: ServiceRevisionResource;
 }
 
-function ContractContent({ name, schema }: { name: string; schema?: Record<string, unknown> }) {
+function ContractContent({
+  name,
+  schema,
+}: {
+  name: string;
+  schema?: Record<string, unknown> | undefined;
+}) {
   const preview = prepareContractPreview(schema);
   return (
     <div className="revision-contract-review__contract">

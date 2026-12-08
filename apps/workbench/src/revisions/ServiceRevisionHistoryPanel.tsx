@@ -11,16 +11,16 @@ import type { ServiceRevisionFailure, ServiceRevisionHistoryResource } from "./c
 
 export interface ServiceRevisionHistoryPanelProps {
   titleId?: string;
-  error?: ServiceRevisionFailure;
+  error?: ServiceRevisionFailure | undefined;
   isLoading: boolean;
   isLoadingMore: boolean;
-  nextCursor?: string;
+  nextCursor?: string | undefined;
   onLoadMore: () => void;
   onRetry: () => void;
-  onCreate?: () => void;
-  onOpen?: (revision: ServiceRevisionHistoryResource) => void;
-  onInspectAudit?: (revision: ServiceRevisionHistoryResource) => void;
-  onRetire?: (revision: ServiceRevisionHistoryResource) => void;
+  onCreate?: (() => void) | undefined;
+  onOpen?: ((revision: ServiceRevisionHistoryResource) => void) | undefined;
+  onInspectAudit?: ((revision: ServiceRevisionHistoryResource) => void) | undefined;
+  onRetire?: ((revision: ServiceRevisionHistoryResource) => void) | undefined;
   revisions: ServiceRevisionHistoryResource[];
 }
 

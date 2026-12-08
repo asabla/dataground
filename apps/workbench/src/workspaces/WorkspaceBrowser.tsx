@@ -11,9 +11,9 @@ import { WorkspaceCreate } from "./WorkspaceCreate";
 interface Props {
   client: DataGroundClient;
   isolationDomainId: string;
-  workspaceId?: string;
+  workspaceId?: string | undefined;
   active: boolean;
-  creationRequest?: number;
+  creationRequest?: number | undefined;
   onNavigate: (id?: string) => void;
   onOpenService: (id: string) => void;
 }

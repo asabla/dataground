@@ -23,8 +23,8 @@ export function useWorkspaceRetentionRecovery({
   reference: InvocationReference;
   version: number;
   active: boolean;
-  status?: RetentionRead;
-  onAccepted?: () => void;
+  status?: RetentionRead | undefined;
+  onAccepted?: (() => void) | undefined;
 }) {
   const key = `${reference.isolationDomainId}:${reference.invocationId}`;
   const generation = useRef(0);
@@ -39,8 +39,8 @@ export function useWorkspaceRetentionRecovery({
     key: string;
     reviewing: boolean;
     pending: boolean;
-    attempt?: RetentionRecoveryAttempt;
-    result?: RetentionRecoveryResult;
+    attempt?: RetentionRecoveryAttempt | undefined;
+    result?: RetentionRecoveryResult | undefined;
   }>({ client, key, reviewing: false, pending: false });
   useEffect(() => {
     generation.current++;

@@ -46,7 +46,7 @@ export function DevelopmentWorkbench(props: DevelopmentWorkbenchProps) {
 
 interface OpenServiceWork {
   key: string;
-  service?: AgentServiceResource;
+  service?: AgentServiceResource | undefined;
 }
 
 export function WorkbenchSession({

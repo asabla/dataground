@@ -25,6 +25,21 @@ confirmation controls. It hides that slot during submission and after confirmed
 publication. The workbench owns bounded JSON disclosure, connection and revision
 binding, and retained-request selection; the pattern does not interpret schemas.
 
+### Optional properties in Workbench
+
+Workbench type checking enables `exactOptionalPropertyTypes`, including the
+shared component source it consumes. Optional request and decoded resource fields
+represent absence: omit a key when it is not supplied, preserve valid empty
+values, and include `null` only where the API contract permits it. Generated
+contract types remain unchanged. For example, an omitted revision input schema
+is distinct from an empty schema object.
+
+Local reducer state, navigation state and presentation props may explicitly
+allow `undefined` to clear a value or forward an unavailable callback or
+observation. Declare that distinction in the type rather than widening a wire
+contract. Shared UI wrappers omit undefined optional values when forwarding
+them to stricter third-party component APIs.
+
 ## Resource tables
 
 `DataTable` is the shared React Aria resource-grid primitive, first used by the

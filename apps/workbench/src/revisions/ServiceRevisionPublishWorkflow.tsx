@@ -19,26 +19,26 @@ interface PublicationAttempt {
 
 interface PublicationState {
   client: DataGroundClient;
-  operation?: PublicationOperationReference;
+  operation?: PublicationOperationReference | undefined;
   acceptedAttempt?: PublicationAttempt;
   confirming: boolean;
-  error?: ServiceRevisionFailure;
-  published?: PublishedServiceRevisionResource;
+  error?: ServiceRevisionFailure | undefined;
+  published?: PublishedServiceRevisionResource | undefined;
   recovering: boolean;
-  recoveryAttempt?: PublicationAttempt;
+  recoveryAttempt?: PublicationAttempt | undefined;
   scopeKey: string;
   submitting: boolean;
 }
 
 export interface ServiceRevisionPublishWorkflowProps {
-  compact?: boolean;
-  active?: boolean;
+  compact?: boolean | undefined;
+  active?: boolean | undefined;
   canPublish: boolean;
   client: DataGroundClient;
   createIdempotencyKey?: () => string;
-  disabledReason?: string;
-  onAssignAlias?: (revision: PublishedServiceRevisionResource) => void;
-  onPublished?: (revision: PublishedServiceRevisionResource) => void;
+  disabledReason?: string | undefined;
+  onAssignAlias?: ((revision: PublishedServiceRevisionResource) => void) | undefined;
+  onPublished?: ((revision: PublishedServiceRevisionResource) => void) | undefined;
   revision: ServiceRevisionResource;
 }
 
@@ -53,10 +53,7 @@ function defaultIdempotencyKey(): string {
   return createPublicationIdempotencyKey(() => globalThis.crypto.randomUUID());
 }
 
-function copySchema(
-  value: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  if (value === undefined) return undefined;
+function copySchema(value: Record<string, unknown>): Record<string, unknown> {
   return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
 }
 

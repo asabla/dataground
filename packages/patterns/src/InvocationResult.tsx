@@ -2,12 +2,12 @@ import { Button, StatusBadge } from "@dataground/ui";
 import { useId } from "react";
 
 export interface InvocationResultProps {
-  error?: { message: string; correlationId?: string };
-  isLoading?: boolean;
-  onInspectArtifact?: () => void;
-  onHide?: () => void;
+  error?: { message: string; correlationId?: string } | undefined;
+  isLoading?: boolean | undefined;
+  onInspectArtifact?: (() => void) | undefined;
+  onHide?: (() => void) | undefined;
   onShow?: () => void;
-  text?: string;
+  text?: string | undefined;
 }
 
 export function InvocationResult({

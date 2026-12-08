@@ -4,7 +4,7 @@ import { createPromptInputSchema, readPromptInputSchema } from "./promptInput";
 
 interface RevisionInputEditorProps {
   value: string;
-  error?: string;
+  error?: string | undefined;
   disabled: boolean;
   onChange: (value: string) => void;
 }

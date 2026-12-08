@@ -12,7 +12,7 @@ export function InvocationResultWorkflow({
   reference,
   onInspectArtifact,
 }: {
-  onInspectArtifact?: (artifactId: string) => void;
+  onInspectArtifact?: ((artifactId: string) => void) | undefined;
   client: DataGroundClient;
   reference: InvocationResultReference;
 }) {

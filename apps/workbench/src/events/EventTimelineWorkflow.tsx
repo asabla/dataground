@@ -20,10 +20,10 @@ const MAX_VISIBLE_EVENTS = 200;
 
 interface EventTimelineState {
   cursor: number;
-  error?: EventReplayFailure;
+  error?: EventReplayFailure | undefined;
   events: InvocationEvent[];
   hiddenEventCount: number;
-  hasMore?: boolean;
+  hasMore?: boolean | undefined;
   loading: boolean;
   referenceKey: string;
 }
@@ -33,12 +33,12 @@ type EventTimelineAction =
   | { referenceKey: string; result: EventReplayResult; type: "replay-finished" };
 
 export interface EventTimelineWorkflowProps {
-  compact?: boolean;
-  onInspectEvent?: (event: TimelineEvent) => void;
+  compact?: boolean | undefined;
+  onInspectEvent?: ((event: TimelineEvent) => void) | undefined;
   client: DataGroundClient;
-  onInspectQuestion?: (reference: TimelineQuestionReference) => void;
-  onInspectApproval?: (reference: TimelineApprovalReference) => void;
-  onInspectArtifact?: (reference: TimelineArtifactReference) => void;
+  onInspectQuestion?: ((reference: TimelineQuestionReference) => void) | undefined;
+  onInspectApproval?: ((reference: TimelineApprovalReference) => void) | undefined;
+  onInspectArtifact?: ((reference: TimelineArtifactReference) => void) | undefined;
   reference: InvocationEventReference;
 }
 

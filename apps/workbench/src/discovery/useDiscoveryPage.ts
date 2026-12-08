@@ -17,9 +17,9 @@ interface Page<T> {
   request: number;
   items: T[];
   cursors: string[];
-  nextCursor?: string;
+  nextCursor?: string | undefined;
   loading: boolean;
-  error?: DiscoveryError;
+  error?: DiscoveryError | undefined;
 }
 
 // The caller memoizes read over every identity, scope and server-filter input.

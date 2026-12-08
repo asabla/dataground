@@ -12,16 +12,20 @@ export function ArtifactContentWorkflow({
   artifact: InvocationArtifact;
 }) {
   const owner = useMemo(() => ({ client, artifact }), [client, artifact]);
-  const active = useRef<{ generation: number; controller?: AbortController; url?: string }>({
+  const active = useRef<{
+    generation: number;
+    controller?: AbortController | undefined;
+    url?: string | undefined;
+  }>({
     generation: 0,
   });
   const [state, setState] = useState<{
     owner: typeof owner;
     loading: boolean;
-    error?: ArtifactFailure;
-    download?: { url: string; filename: string };
-    text?: string;
-    previewMessage?: string;
+    error?: ArtifactFailure | undefined;
+    download?: { url: string; filename: string } | undefined;
+    text?: string | undefined;
+    previewMessage?: string | undefined;
   }>({ owner, loading: false });
 
   const release = useCallback(() => {

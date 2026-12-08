@@ -16,8 +16,8 @@ interface DiscoveryState {
   loading: boolean;
   items: InvocationApproval[];
   seenCursors: string[];
-  nextCursor?: string;
-  error?: ApprovalFailure;
+  nextCursor?: string | undefined;
+  error?: ApprovalFailure | undefined;
 }
 
 export function ApprovalDiscoveryWorkflow({

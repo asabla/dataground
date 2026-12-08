@@ -17,13 +17,13 @@ export function isServiceTab(value: string): value is ServiceTab {
 export interface WorkbenchRoute {
   isolationDomainId: string;
   view: WorkbenchView;
-  workspaceId?: string;
-  serviceId?: string;
-  revisionId?: string;
-  invocationId?: string;
-  runTab?: RunTab;
-  artifactId?: string;
-  serviceTab?: Exclude<ServiceTab, "build" | "runs">;
+  workspaceId?: string | undefined;
+  serviceId?: string | undefined;
+  revisionId?: string | undefined;
+  invocationId?: string | undefined;
+  runTab?: RunTab | undefined;
+  artifactId?: string | undefined;
+  serviceTab?: Exclude<ServiceTab, "build" | "runs"> | undefined;
 }
 
 const workspacePattern = /^wsp_[0-9a-z]{20,32}$/u;

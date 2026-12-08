@@ -77,18 +77,18 @@ function mergeRevisionHistory(
 }
 
 interface ServiceWorkflowSessionProps {
-  selectedTab?: ServiceTab;
-  revisionLocation?: { revisionId?: string };
+  selectedTab?: ServiceTab | undefined;
+  revisionLocation?: { revisionId?: string | undefined } | undefined;
   onRevisionNavigate: (revisionId: string | undefined, tab: ServiceTab) => void;
-  runLocation?: RunLocation;
+  runLocation?: RunLocation | undefined;
   onRunNavigate: (location: RunLocation) => void;
   client: DataGroundClient;
   isolationDomainId: string;
-  initialService?: AgentServiceResource;
+  initialService?: AgentServiceResource | undefined;
   active: boolean;
   view: WorkbenchView;
   onNavigate: (view: WorkbenchView, tab?: ServiceTab) => void;
-  onOpenWorkspace?: () => void;
+  onOpenWorkspace?: (() => void) | undefined;
   onServiceOpened: (service: AgentServiceResource) => void;
 }
 
@@ -137,7 +137,7 @@ export function ServiceWorkflowSession({
   const [aliasReadTarget, setAliasReadTarget] = useState<{
     name: string;
     required: boolean;
-    revisionId?: string;
+    revisionId?: string | undefined;
   }>({ name: "stable", required: false });
   const [revisionListError, setRevisionListError] = useState<ServiceRevisionFailure>();
   const [revisionListLoading, setRevisionListLoading] = useState(false);

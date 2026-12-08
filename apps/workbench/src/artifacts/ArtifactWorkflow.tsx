@@ -13,8 +13,8 @@ import {
 
 interface ArtifactWorkflowState {
   client: DataGroundClient;
-  artifact?: InvocationArtifact;
-  error?: ArtifactFailure;
+  artifact?: InvocationArtifact | undefined;
+  error?: ArtifactFailure | undefined;
   loading: boolean;
   referenceKey: string;
 }
@@ -29,7 +29,7 @@ type ArtifactWorkflowAction =
     };
 
 export interface ArtifactWorkflowProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   client: DataGroundClient;
   reference: InvocationArtifactReference;
 }

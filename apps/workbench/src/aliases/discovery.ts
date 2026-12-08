@@ -11,10 +11,10 @@ export interface AliasDiscoveryState {
   requestId: number;
   loading: boolean;
   items: ServiceAliasResource[];
-  nextCursor?: string;
-  requestCursor?: string;
+  nextCursor?: string | undefined;
+  requestCursor?: string | undefined;
   seenCursors: string[];
-  error?: ServiceAliasFailure;
+  error?: ServiceAliasFailure | undefined;
 }
 
 type AliasDiscoveryAction =
@@ -23,7 +23,7 @@ type AliasDiscoveryAction =
       client: DataGroundClient;
       scope: string;
       requestId: number;
-      cursor?: string;
+      cursor?: string | undefined;
     }
   | { type: "received"; requestId: number; result: ServiceAliasListResult };
 
