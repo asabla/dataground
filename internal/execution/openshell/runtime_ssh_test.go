@@ -19,6 +19,7 @@ import (
 )
 
 type sshTestProxy struct {
+	fingerprint      string
 	connection       net.Conn
 	diagnostic       *io.PipeReader
 	diagnosticWriter *io.PipeWriter
@@ -59,6 +60,7 @@ func newSSHCommandTestProxy(t *testing.T, command string, handle func(ssh.Channe
 	if err != nil {
 		t.Fatal(err)
 	}
+	proxy.fingerprint = ssh.FingerprintSHA256(signer.PublicKey())
 	config := &ssh.ServerConfig{NoClientAuth: true}
 	config.AddHostKey(signer)
 	go func() {

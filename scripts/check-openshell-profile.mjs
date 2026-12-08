@@ -891,13 +891,11 @@ if (
       localRelease.packages?.[arch]?.name !== `openshell_${localRelease.version}-1_${arch}.deb` ||
       !/^[a-f0-9]{64}$/u.test(localRelease.packages[arch].sha256),
   ) ||
-  !/^ghcr\.io\/nvidia\/openshell\/gateway@sha256:[a-f0-9]{64}$/u.test(
-    localRelease.images?.gateway,
-  ) ||
-  !/^ghcr\.io\/nvidia\/openshell\/sandbox@sha256:[a-f0-9]{64}$/u.test(
+  !/^quay\.io\/ai-openshell\/gateway@sha256:[a-f0-9]{64}$/u.test(localRelease.images?.gateway) ||
+  !/^quay\.io\/ai-openshell\/sandbox@sha256:[a-f0-9]{64}$/u.test(
     localRelease.images?.sandboxRuntime,
   ) ||
-  !/^ghcr\.io\/nvidia\/openshell\/supervisor@sha256:[a-f0-9]{64}$/u.test(
+  !/^quay\.io\/ai-openshell\/supervisor@sha256:[a-f0-9]{64}$/u.test(
     localRelease.images?.supervisor,
   ) ||
   !/^ghcr\.io\/nvidia\/openshell-community\/sandboxes\/base@sha256:[a-f0-9]{64}$/u.test(
@@ -906,6 +904,9 @@ if (
 ) {
   fail("the ordinary local OpenShell release pins are missing or invalid");
 }
+const localReleaseSuffix = `v${localRelease.version.replaceAll(".", "-")}`;
+const localStatePath = `/var/lib/openshell-dataground-${localReleaseSuffix}`;
+const localGatewayID = `dataground-local-${localReleaseSuffix}`;
 if (
   !localCompose.includes(`image: ${localRelease.images.gateway}`) ||
   !localCompose.includes('command: ["--config", "/etc/openshell/gateway.toml"]') ||
@@ -913,14 +914,12 @@ if (
   !localCompose.includes('- "127.0.0.1:8080:8080"') ||
   !localCompose.includes('- "127.0.0.1:8081:8081"') ||
   !localCompose.includes("- /var/run/docker.sock:/var/run/docker.sock") ||
-  !localCompose.includes("source: /var/lib/openshell-dataground-v019\n") ||
-  !localCompose.includes("target: /var/lib/openshell-dataground-v019\n") ||
+  !localCompose.includes(`source: ${localStatePath}\n`) ||
+  !localCompose.includes(`target: ${localStatePath}\n`) ||
   !localCompose.includes("create_host_path: true") ||
   !localCompose.includes(`source: "\${DATAGROUND_OPENSHELL_LOCAL_JWT_PATH:?required}"`) ||
   !localCompose.includes("target: /run/dataground-local/gateway-jwt") ||
-  !localCompose.includes(
-    'OPENSHELL_DB_URL: "sqlite:/var/lib/openshell-dataground-v019/gateway.db?mode=rwc"',
-  ) ||
+  !localCompose.includes(`OPENSHELL_DB_URL: "sqlite:${localStatePath}/gateway.db?mode=rwc"`) ||
   localCompose.includes("DATAGROUND_CREDENTIAL_EVIDENCE") ||
   localCompose.includes("DATAGROUND_RUNTIME_CONFORMANCE") ||
   localCompose.includes("network_mode: host") ||
@@ -948,8 +947,8 @@ if (
     'public_key_path = "/run/dataground-local/gateway-jwt/public.pem"',
   ) ||
   !localGatewayConfig.includes('kid_path = "/run/dataground-local/gateway-jwt/kid"') ||
-  !localGatewayConfig.includes('gateway_id = "dataground-local-v019"') ||
-  !localGatewayConfig.includes('sandbox_label = "dataground-local-v019"') ||
+  !localGatewayConfig.includes(`gateway_id = "${localGatewayID}"`) ||
+  !localGatewayConfig.includes(`sandbox_label = "${localGatewayID}"`) ||
   localGatewayConfig.includes("ttl_secs = 0") ||
   !localGatewayConfig.includes("enable_bind_mounts = false") ||
   localGatewayConfig.includes(":latest")

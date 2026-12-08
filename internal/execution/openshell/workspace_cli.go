@@ -14,13 +14,22 @@ import (
 )
 
 const (
-	WorkspaceCLIVersion = "0.1.9"
+	WorkspaceCLIVersion = "0.1.12"
 	localWorkspace      = "default"
 	workspacePageSize   = 100
 	workspacePageLimit  = 16
 )
 
 func (provider *Provider) usesWorkspaceCLI() bool {
+	switch strings.TrimPrefix(provider.expected, "v") {
+	case "0.1.9", WorkspaceCLIVersion:
+		return true
+	default:
+		return false
+	}
+}
+
+func (provider *Provider) requiresPublishedHostKey() bool {
 	return strings.TrimPrefix(provider.expected, "v") == WorkspaceCLIVersion
 }
 
@@ -160,7 +169,7 @@ func (provider *Provider) checkWorkspaceGateway(ctx context.Context, endpoint st
 	}
 	if runErr != nil || result.ExitCode != 0 || len(result.Stdout) > providerBindingMaxOutputBytes ||
 		json.Unmarshal(result.Stdout, &status) != nil || status.Server != endpoint ||
-		status.Status != "connected" || status.Version != WorkspaceCLIVersion {
+		status.Status != "connected" || status.Version != strings.TrimPrefix(provider.expected, "v") {
 		return ErrProviderFailure
 	}
 	return nil
@@ -169,20 +178,27 @@ func (provider *Provider) checkWorkspaceGateway(ctx context.Context, endpoint st
 func (provider *Provider) checkWorkspaceSandbox(
 	ctx context.Context, endpoint string, entry execution.ExecutionRecord, requireReady bool,
 ) error {
+	_, err := provider.getWorkspaceSandbox(ctx, endpoint, entry, requireReady)
+	return err
+}
+
+func (provider *Provider) getWorkspaceSandbox(
+	ctx context.Context, endpoint string, entry execution.ExecutionRecord, requireReady bool,
+) (sandboxView, error) {
 	result, runErr := provider.runner.Run(ctx, provider.binary, provider.gatewayArgs(
 		endpoint, "sandbox", "get", entry.SandboxName, "--output", "json")...)
 	defer clear(result.Stdout)
 	var row sandboxView
 	if runErr != nil || result.ExitCode != 0 || len(result.Stdout) > providerBindingMaxOutputBytes ||
 		json.Unmarshal(result.Stdout, &row) != nil {
-		return ErrProviderFailure
+		return sandboxView{}, ErrProviderFailure
 	}
 	if row.Workspace != localWorkspace || row.ID == "" || row.Name != entry.SandboxName ||
 		!row.matchesExecution(entry.Execution.IsolationDomainID, entry.Execution.ID, entry.OperationID) ||
 		(requireReady && row.Phase != "Ready") {
-		return execution.ErrStateConflict
+		return sandboxView{}, execution.ErrStateConflict
 	}
-	return nil
+	return row, nil
 }
 
 func (provider *Provider) waitForWorkspaceTermination(ctx context.Context, ref execution.ExecutionRef) error {
