@@ -81,6 +81,8 @@ The root lint gate runs the complete non-writing Biome check, including import a
 
 CI runs the pinned Staticcheck version across all Go packages, including tests and commands. Deliberate negative contract tests and established diagnostic wording use line-scoped, justified lint directives rather than weakening the gate.
 
+Install the exact [ShellCheck release](https://github.com/koalaman/shellcheck/releases/tag/v0.12.0) declared in `scripts/shellcheck-release.json` on your PATH. `pnpm shell:check` verifies the version and checks every tracked standalone shell script; `pnpm verify` includes this gate. CI downloads the Linux x86-64 artifact and verifies its pinned SHA-256 before use.
+
 The Go test wrapper resolves the operating system's temporary directory to its canonical path before running `go test ./...`. On macOS it uses the short canonical `/private/tmp` root, avoiding both the `/var` symlink alias and Darwin's Unix-socket path limit for security-sensitive fixtures; runtime path validation remains unchanged and fail closed.
 
 It also verifies that the blocked OpenShell and S3 development profiles remain immutable and internally consistent. The ordinary baseline does not start either dependency. GitHub CI separately exercises the enforcement-object transport, invocation-artifact transport, and composed invocation-artifact finalizer/catalog acknowledgement-recovery subsets against the pinned disposable S3 and PostgreSQL candidates; none is a production certification.

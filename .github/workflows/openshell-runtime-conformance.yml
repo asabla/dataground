@@ -164,20 +164,20 @@ jobs:
           fi
           workspace="$RUNNER_TEMP/dataground-openshell-runtime"
           if [ -d "$workspace" ] \
-            && find "$workspace" -mindepth 1 -print -quit | grep --quiet .; then
+            && find "$workspace" -mindepth 1 -print -quit | grep . >/dev/null; then
             echo "runtime conformance workspace remains"
             status=1
           fi
           if docker ps --all \
             --filter label=dataground.dev/runtime-conformance-run \
-            --quiet | grep --quiet .; then
+            --quiet | grep . >/dev/null; then
             echo "runtime conformance gateway container remains"
             status=1
           fi
           if docker volume ls \
             --filter label=com.docker.compose.project \
             --format '{{.Label "com.docker.compose.project"}}' \
-            | grep --quiet '^dg_runtime_'; then
+            | grep '^dg_runtime_' >/dev/null; then
             echo "runtime conformance project volume remains"
             status=1
           fi
@@ -188,7 +188,7 @@ jobs:
           sandbox_image=$(node --input-type=module --eval \
             "import profile from './deploy/openshell/development-profile.json' with { type: 'json' }; process.stdout.write(profile.artifacts.sandbox)")
           for image in "$gateway_image" "$supervisor_image" "$sandbox_image"; do
-            if docker ps --all --filter "ancestor=$image" --quiet | grep --quiet .; then
+            if docker ps --all --filter "ancestor=$image" --quiet | grep . >/dev/null; then
               echo "runtime conformance container remains"
               status=1
             fi

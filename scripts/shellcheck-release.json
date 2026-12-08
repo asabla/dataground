@@ -1,0 +1,7 @@
+{
+  "version": "0.12.0",
+  "linuxX64": {
+    "asset": "shellcheck-v0.12.0.linux.x86_64.tar.xz",
+    "sha256": "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
+  }
+}
