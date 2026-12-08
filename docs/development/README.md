@@ -75,7 +75,7 @@ pnpm verify
 
 The verification command runs Biome formatting and lint checks, `gofmt`, `go vet`, `ty`, Ruff, OpenAPI and JSON Schema fixture and compatibility checks, generated contract and token drift checks, TypeScript type checking, Python, Go and Node tests, Playwright-backed Storybook interaction and accessibility tests, Workbench React lifecycle tests in Chromium, the Storybook production build, and production builds for the API and workbench.
 
-Run `pnpm python:check` for the Python checks alone. uv installs the locked development tools, and both `ty` and Ruff check against Python 3.11. Apply Python formatting with `uv run --locked ruff format`. CI also checks GitHub Actions workflows with actionlint.
+Run `pnpm python:check` for the Python checks alone. uv installs the locked development tools, and both `ty` and Ruff check against Python 3.11. Apply Python formatting with `uv run --locked ruff format`. CI also checks GitHub Actions workflows with actionlint. The fast Python gate uses local fixtures. The Codex and supervisor compatibility workflows additionally run their exact-source preparation suites against a disposable checkout of the pinned upstream commit. Run `uv run --locked python scripts/check-openshell-source-preparation.py codex` or `uv run --locked python scripts/check-openshell-source-preparation.py supervisor` to reproduce those separate network-dependent checks.
 
 The root lint gate runs the complete non-writing Biome check, including import and export organization, in addition to Go vet. The shared TypeScript configuration rejects unused local declarations and parameters in both workbenches and the design-system packages. Explicit generated-file and immutable evidence exclusions remain in effect.
 

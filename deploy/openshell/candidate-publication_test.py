@@ -144,24 +144,24 @@ class PublicationTests(unittest.TestCase):
 
     def test_prepare_rejects_dirty_or_different_checkout(self):
         for revision, dirty in ((SOURCE_COMMIT, b" M file"), ("4" * 40, b"")):
-            with self.subTest(revision=revision, dirty=bool(dirty)):
-                with (
-                    patch.object(
-                        publication.subprocess,
-                        "check_output",
-                        side_effect=[revision, dirty],
-                    ),
-                    patch.object(publication, "docker") as docker,
-                ):
-                    with self.assertRaises(ValueError):
-                        publication.prepare(
-                            self.directory / "new",
-                            SOURCE_COMMIT,
-                            "arm64",
-                            IMAGE,
-                            self.candidate,
-                        )
-                    docker.assert_not_called()
+            with (
+                self.subTest(revision=revision, dirty=bool(dirty)),
+                patch.object(
+                    publication.subprocess,
+                    "check_output",
+                    side_effect=[revision, dirty],
+                ),
+                patch.object(publication, "docker") as docker,
+            ):
+                with self.assertRaises(ValueError):
+                    publication.prepare(
+                        self.directory / "new",
+                        SOURCE_COMMIT,
+                        "arm64",
+                        IMAGE,
+                        self.candidate,
+                    )
+                docker.assert_not_called()
 
     def test_publish_records_only_the_exact_repository_digest(self):
         metadata = {"RepoDigests": [self.repository + "@sha256:" + "5" * 64]}
@@ -215,9 +215,9 @@ class WorkspacePublicationTests(PublicationTests):
                 patch.object(
                     publication, "docker", return_value=json.dumps([changed]).encode()
                 ),
+                self.assertRaises(ValueError),
             ):
-                with self.assertRaises(ValueError):
-                    publication.inspect(IMAGE, "arm64", self.candidate, SOURCE_COMMIT)
+                publication.inspect(IMAGE, "arm64", self.candidate, SOURCE_COMMIT)
         with patch.object(
             publication, "docker", return_value=json.dumps([metadata]).encode()
         ):
@@ -263,11 +263,9 @@ class WorkspaceExportPublicationTests(WorkspacePublicationTests):
                         "docker",
                         return_value=json.dumps([changed]).encode(),
                     ),
+                    self.assertRaises(ValueError),
                 ):
-                    with self.assertRaises(ValueError):
-                        publication.inspect(
-                            IMAGE, "arm64", self.candidate, SOURCE_COMMIT
-                        )
+                    publication.inspect(IMAGE, "arm64", self.candidate, SOURCE_COMMIT)
 
 
 class SupervisorPublicationTests(PublicationTests):
@@ -291,11 +289,15 @@ class SupervisorPublicationTests(PublicationTests):
             with self.subTest(field=field):
                 changed = json.loads(json.dumps(metadata))
                 changed["Config"]["Labels"][field] = "substituted"
-                with patch.object(
-                    publication, "docker", return_value=json.dumps([changed]).encode()
+                with (
+                    patch.object(
+                        publication,
+                        "docker",
+                        return_value=json.dumps([changed]).encode(),
+                    ),
+                    self.assertRaises(ValueError),
                 ):
-                    with self.assertRaises(ValueError):
-                        publication.inspect(IMAGE, "arm64", self.candidate)
+                    publication.inspect(IMAGE, "arm64", self.candidate)
         with patch.object(publication, "docker") as docker:
             for architecture, candidate in (
                 ("amd64", self.candidate),

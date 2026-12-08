@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/openshell-supervisor-compatibility.yml
       - deploy/openshell/supervisor-compatibility/**
+      - scripts/check-openshell-source-preparation.py
       - deploy/openshell/candidate-publication*
       - deploy/openshell/runtime-conformance/**
       - deploy/openshell/codex-compatibility/rosetta-runtime-*
@@ -55,6 +56,11 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 deploy/openshell/candidate-publication_test.py
+
+      - name: Verify pinned source preparation
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 scripts/check-openshell-source-preparation.py supervisor
 
       - name: Build the pinned supervisor and require strict kernel denials
         run: docker build --tag dataground-supervisor-compatibility:ci deploy/openshell/supervisor-compatibility
