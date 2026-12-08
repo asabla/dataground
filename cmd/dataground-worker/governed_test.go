@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
 	"testing"
@@ -216,5 +217,73 @@ func mapEnvironment(values map[string]string) environmentLookup {
 	return func(name string) (string, bool) {
 		value, found := values[name]
 		return value, found
+	}
+}
+
+func TestGovernedOpenShellVersionAssertion(t *testing.T) {
+	t.Parallel()
+
+	for _, configuration := range []struct {
+		name   string
+		values func() map[string]string
+	}{
+		{"certified", validGovernedEnvironment},
+		{"local acceptance", validLocalAcceptanceEnvironment},
+	} {
+		t.Run(configuration.name, func(t *testing.T) {
+			values := configuration.values()
+			values["DATAGROUND_OPENSHELL_EXPECTED_VERSION"] = governedOpenShellVersion
+			if _, err := loadWorkerConfig(mapEnvironment(values)); err != nil {
+				t.Fatalf("accepted release assertion failed: %v", err)
+			}
+			for _, version := range []string{"", "0.1.9", "0.1.12", "latest"} {
+				values["DATAGROUND_OPENSHELL_EXPECTED_VERSION"] = version
+				if _, err := loadWorkerConfig(mapEnvironment(values)); err == nil {
+					t.Fatalf("unaccepted release %q was admitted", version)
+				}
+			}
+		})
+	}
+	if _, err := loadWorkerConfig(mapEnvironment(map[string]string{
+		"DATAGROUND_OPENSHELL_EXPECTED_VERSION": governedOpenShellVersion,
+	})); err == nil {
+		t.Fatal("reference mode accepted a governed release assertion")
+	}
+}
+
+func TestGovernedOpenShellVersionRemainsBoundToAcceptedProfile(t *testing.T) {
+	t.Parallel()
+
+	var profile struct {
+		Source struct {
+			OpenShell struct {
+				Tag string `json:"tag"`
+			} `json:"openshell"`
+		} `json:"source"`
+	}
+	bytes, err := os.ReadFile("../../deploy/openshell/development-profile.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(bytes, &profile); err != nil {
+		t.Fatal(err)
+	}
+	if profile.Source.OpenShell.Tag != "v"+governedOpenShellVersion {
+		t.Fatal("worker release does not match the accepted development profile")
+	}
+
+	var candidate struct {
+		OpenShellVersion       string `json:"openShellVersion"`
+		GovernedWorkerEligible *bool  `json:"governedWorkerEligible"`
+	}
+	bytes, err = os.ReadFile("../../deploy/openshell/credential-evidence/0.1.12-candidate.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(bytes, &candidate); err != nil {
+		t.Fatal(err)
+	}
+	if candidate.OpenShellVersion == governedOpenShellVersion || candidate.GovernedWorkerEligible == nil || *candidate.GovernedWorkerEligible {
+		t.Fatal("pending credential evidence candidate must not authorize the governed release")
 	}
 }
