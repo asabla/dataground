@@ -22,6 +22,7 @@ import (
 	"github.com/asabla/dataground/internal/reconcile"
 	dgruntime "github.com/asabla/dataground/internal/runtime"
 	"github.com/asabla/dataground/internal/runtime/codex"
+	"github.com/asabla/dataground/internal/security/canaryprofile"
 	"github.com/asabla/dataground/internal/workspace"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -31,7 +32,7 @@ const (
 	workerModeGovernedDevelopment = "governed-development"
 	referenceRuntimeProfile       = "reference/v1"
 
-	governedOpenShellVersion       = "0.0.86"
+	governedOpenShellVersion       = canaryprofile.OpenShellVersion
 	governedGatewayDriver          = "docker"
 	governedProviderProfile        = "codex"
 	governedGatewayEndpoint        = "http://127.0.0.1:8080"
@@ -300,6 +301,14 @@ func loadWorkerConfig(lookup environmentLookup) (workerConfig, error) {
 		mode = workerModeReference
 	}
 	config := workerConfig{mode: mode}
+	// This is an assertion of the supported release, not an override. Until the
+	// new evidence is accepted, neither smoke receipts nor local acceptance
+	// profiles authorize a different OpenShell release.
+	if version, configured := lookup("DATAGROUND_OPENSHELL_EXPECTED_VERSION"); configured {
+		if mode != workerModeGovernedDevelopment || version != governedOpenShellVersion {
+			return workerConfig{}, errors.New("DATAGROUND_OPENSHELL_EXPECTED_VERSION must match the accepted governed development release")
+		}
+	}
 	if value, configured := lookup(waitForPublicationEnvironment); configured {
 		if mode != workerModeGovernedDevelopment || (value != "true" && value != "false") {
 			return workerConfig{}, errors.New("publication waiting requires governed-development mode and an explicit true or false value")
