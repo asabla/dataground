@@ -101,6 +101,8 @@ The OpenShell local release workflow also exercises the checked Rosetta policy o
 
 The [release-specific candidate](../../deploy/openshell/credential-evidence/0.1.12-candidate.json) fixes the upstream commit, all four image roles (including the separate sandbox runtime), Codex version, release package manifest, local topology inputs, provider profile and both policy fixtures by digest. `pnpm openshell:profile:check` checks those exact inputs, the complete qualification requirements and the blocked eligibility flags. Changing an input requires explicit review of the candidate rather than silently carrying older evidence forward.
 
+The local release workflow publishes a separate `openshell-local-release-smoke-v1` metadata receipt after the existing synthetic smoke and cleanup succeed. The receipt binds the exact candidate, workflow, test script, checked-out commit, GitHub run ID and attempt. It contains no credentials or raw observations. The upload is conditional on successful execution and verification. It is a narrow smoke receipt, not the full credential non-exposure record. Reviewers must independently confirm the workflow and job outcome for the identified run.
+
 This is a baseline for qualification, not a live evidence record. The ordinary development topology and two-credential bridge are not the dedicated credential evidence topology. Acceptance still requires a dedicated run-owned topology, a release-specific verifier, complete synthetic-only live coverage, confirmed cleanup and reviewed evidence provenance. The candidate does not satisfy the existing certification manifest or admit a governed worker. The accepted 0.0.86 v3 record, its verifier and its runtime eligibility remain unchanged.
 
 ## Adapter behavior and remaining gates
