@@ -1,18 +1,4 @@
 export {
-  createInvocationIdempotencyKey,
-  InvocationComposerWorkflow,
-  type InvocationComposerWorkflowProps,
-  invocationTargetKey,
-  validateInvocationComposerValues,
-} from "./InvocationComposerWorkflow";
-export {
-  createCancellationIdempotencyKey,
-  InvocationWorkflow,
-  type InvocationWorkflowProps,
-  invocationReferenceKey,
-  invocationWorkflowReducer,
-} from "./InvocationWorkflow";
-export {
   type AgentServiceInvocationTarget,
   cancelInvocation,
   type InvocationFailure,
@@ -29,5 +15,18 @@ export {
   type InvocationComposerSchemaResult,
   normalizeInvocationComposerSchema,
 } from "./composerSchema";
-
+export {
+  createInvocationIdempotencyKey,
+  InvocationComposerWorkflow,
+  type InvocationComposerWorkflowProps,
+  invocationTargetKey,
+  validateInvocationComposerValues,
+} from "./InvocationComposerWorkflow";
 export { InvocationInspectionWorkflow } from "./InvocationInspectionWorkflow";
+export {
+  createCancellationIdempotencyKey,
+  InvocationWorkflow,
+  type InvocationWorkflowProps,
+  invocationReferenceKey,
+  invocationWorkflowReducer,
+} from "./InvocationWorkflow";
