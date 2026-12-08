@@ -27,7 +27,7 @@
     "dev:workbench": "pnpm --filter @dataground/workbench dev",
     "format": "biome check --write apps packages contracts scripts package.json tsconfig.base.json biome.json && gofmt -w cmd internal",
     "format:check": "biome format apps packages contracts scripts package.json tsconfig.base.json biome.json && node scripts/check-go-format.mjs",
-    "lint": "biome lint --error-on-warnings apps packages contracts scripts package.json tsconfig.base.json biome.json && go vet ./...",
+    "lint": "biome check --error-on-warnings apps packages contracts scripts package.json tsconfig.base.json biome.json && go vet ./...",
     "openshell:local:down": "node scripts/openshell-local.mjs down",
     "openshell:local:codex-smoke": "node scripts/openshell-codex-smoke.mjs",
     "openshell:local:up": "node scripts/openshell-local.mjs up",

@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "vitest";
 import type { DataGroundClient } from "../contracts/client";
+import type { InvocationOperationResource, InvocationStatusResource } from "./client";
 import {
   createCancellationIdempotencyKey,
   InvocationWorkflow,
   invocationReferenceKey,
   invocationWorkflowReducer,
 } from "./InvocationWorkflow";
-import type { InvocationOperationResource, InvocationStatusResource } from "./client";
 
 const reference = {
   invocationId: "inv_00000000000000000001",
