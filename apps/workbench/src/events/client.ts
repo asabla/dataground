@@ -1,10 +1,10 @@
 import type { DataGroundClient } from "../contracts/client";
 import { decodeErrorEnvelope, isRecord } from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
+import { ResponseBodyLimitError, readBounded } from "../contracts/response";
 import { isTimestamp } from "../contracts/timestamps";
 
 export type InvocationEvent = components["schemas"]["EventEnvelope"];
-type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
 
 export interface InvocationEventReference {
   invocationId: string;
@@ -23,7 +23,6 @@ export type EventReplayResult =
   | { cursor: number; events: InvocationEvent[]; hasMore?: boolean; ok: true }
   | { error: EventReplayFailure; ok: false };
 
-const eventPath = "/v1/isolation-domains/{isolationDomainId}/invocations/{invocationId}/events";
 const eventIdPattern = /^evt_[0-9a-z]{20,32}$/u;
 const eventTypePattern = /^[a-z][a-z0-9]*(?:\.[a-z0-9]+)+$/u;
 const resourcePatterns = {
@@ -193,7 +192,7 @@ export function parseInvocationEventStream(
   return { cursor, events, ok: true };
 }
 
-function failedResult(error: ErrorEnvelope | undefined, status: number): EventReplayResult {
+function failedResult(error: unknown, status: number): EventReplayResult {
   const problem = decodeErrorEnvelope(error);
   if (problem) {
     return {
@@ -222,6 +221,7 @@ export async function replayInvocationEvents(
   client: DataGroundClient,
   reference: InvocationEventReference,
   afterSequence = 0,
+  signal?: AbortSignal,
 ): Promise<EventReplayResult> {
   if (!Number.isSafeInteger(afterSequence) || afterSequence < 0) {
     return failure("WORKBENCH_INVALID_CURSOR", "The event replay cursor is invalid.");
@@ -229,20 +229,39 @@ export async function replayInvocationEvents(
   if (!validReference(reference)) {
     return failure("WORKBENCH_INVALID_REFERENCE", "The invocation event reference is invalid.");
   }
+  const deadline = AbortSignal.timeout(30_000);
+  const boundedSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {
-    const { data, error, response } = await client.GET(eventPath, {
-      parseAs: "text",
-      params: {
-        ...(afterSequence > 0 ? { header: { "Last-Event-ID": String(afterSequence) } } : undefined),
-        path: reference,
-        query: { limit: 200 },
-      },
-    });
-    if (
-      response.status === 200 &&
-      error === undefined &&
-      (typeof data === "string" || data === undefined)
-    ) {
+    boundedSignal.throwIfAborted();
+    const response = await client.fetchInvocationEvents(reference, afterSequence, boundedSignal);
+    if (boundedSignal.aborted || response.redirected) {
+      await response.body?.cancel().catch(() => {});
+      boundedSignal.throwIfAborted();
+      return failedResult(undefined, response.status);
+    }
+    let body: string;
+    try {
+      const bytes = await readBounded(
+        response,
+        response.status === 200 ? MAX_REPLAY_BYTES : 8192,
+        boundedSignal,
+      );
+      try {
+        body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } finally {
+        bytes.fill(0);
+      }
+    } catch (error) {
+      if (boundedSignal.aborted) throw error;
+      if (error instanceof ResponseBodyLimitError && response.status === 200) {
+        return failure(
+          "WORKBENCH_EVENT_REPLAY_TOO_LARGE",
+          "The event replay exceeded the Workbench safety limit.",
+        );
+      }
+      return failedResult(undefined, response.status);
+    }
+    if (response.status === 200) {
       const continuation = response.headers.get("X-DataGround-Has-More");
       if (continuation !== null && continuation !== "true" && continuation !== "false") {
         return failure(
@@ -250,7 +269,7 @@ export async function replayInvocationEvents(
           "DataGround returned an invalid event continuation marker.",
         );
       }
-      const parsed = parseInvocationEventStream(data ?? "", reference, afterSequence);
+      const parsed = parseInvocationEventStream(body, reference, afterSequence);
       if (!parsed.ok || continuation === null) {
         return parsed;
       }
@@ -262,7 +281,12 @@ export async function replayInvocationEvents(
       }
       return { ...parsed, hasMore: continuation === "true" };
     }
-    return failedResult(error, response.status);
+    if (response.ok) return failedResult(undefined, response.status);
+    try {
+      return failedResult(JSON.parse(body), response.status);
+    } catch {
+      return failedResult(undefined, response.status);
+    }
   } catch {
     return {
       error: {

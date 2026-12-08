@@ -20,22 +20,35 @@ export function createDataGroundClient(
     fetch,
     headers: bearerToken === undefined ? undefined : { Authorization: `Bearer ${bearerToken}` },
   });
+  // Return raw responses where the caller must bound the body before parsing.
+  function rawRead(path: string, signal: AbortSignal, headers = new Headers()): Promise<Response> {
+    if (bearerToken !== undefined) headers.set("Authorization", `Bearer ${bearerToken}`);
+    return (fetch ?? globalThis.fetch)(`${baseUrl.replace(/\/$/u, "")}${path}`, {
+      method: "GET",
+      headers,
+      signal,
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+    });
+  }
   return Object.assign(client, {
-    // Return the raw response so both success and error bodies can be bounded
-    // before parsing. openapi-fetch eagerly buffers unsuccessful responses.
     fetchArtifactContent(
       reference: operations["readInvocationArtifactContent"]["parameters"]["path"],
       signal: AbortSignal,
     ): Promise<Response> {
       const path = `/v1/isolation-domains/${encodeURIComponent(reference.isolationDomainId)}/invocations/${encodeURIComponent(reference.invocationId)}/artifacts/${encodeURIComponent(reference.artifactId)}/content`;
-      return (fetch ?? globalThis.fetch)(`${baseUrl.replace(/\/$/u, "")}${path}`, {
-        method: "GET",
-        headers: bearerToken === undefined ? undefined : { Authorization: `Bearer ${bearerToken}` },
-        signal,
-        cache: "no-store",
-        credentials: "omit",
-        redirect: "error",
-      });
+      return rawRead(path, signal);
+    },
+    fetchInvocationEvents(
+      reference: operations["streamInvocationEvents"]["parameters"]["path"],
+      afterSequence: number,
+      signal: AbortSignal,
+    ): Promise<Response> {
+      const path = `/v1/isolation-domains/${encodeURIComponent(reference.isolationDomainId)}/invocations/${encodeURIComponent(reference.invocationId)}/events?limit=200`;
+      const headers = new Headers({ Accept: "text/event-stream" });
+      if (afterSequence > 0) headers.set("Last-Event-ID", String(afterSequence));
+      return rawRead(path, signal, headers);
     },
   });
 }

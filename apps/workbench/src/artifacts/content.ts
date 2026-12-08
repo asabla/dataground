@@ -1,4 +1,5 @@
 import type { DataGroundClient } from "../contracts/client";
+import { readBounded } from "../contracts/response";
 import type { ArtifactFailure, InvocationArtifact, InvocationArtifactReference } from "./client";
 
 export const maximumArtifactContentBytes = 16 * 1024 * 1024;
@@ -20,45 +21,6 @@ export function canReadArtifactContent(artifact: InvocationArtifact): boolean {
     artifact.sizeBytes >= 0 &&
     artifact.sizeBytes <= maximumArtifactContentBytes
   );
-}
-
-async function readBounded(
-  response: Response,
-  maximum: number,
-  signal: AbortSignal,
-): Promise<Uint8Array<ArrayBuffer>> {
-  const length = response.headers.get("Content-Length");
-  if (length !== null && (!/^(0|[1-9][0-9]*)$/u.test(length) || Number(length) > maximum)) {
-    await response.body?.cancel();
-    throw new Error("body limit");
-  }
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader();
-  const bytes = new Uint8Array(maximum);
-  let size = 0;
-  let complete = false;
-  const abort = () => {
-    void reader.cancel().catch(() => {});
-  };
-  signal.addEventListener("abort", abort, { once: true });
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const next = await reader.read();
-      signal.throwIfAborted();
-      if (next.done) break;
-      if (size + next.value.byteLength > maximum) throw new Error("body limit");
-      bytes.set(next.value, size);
-      size += next.value.byteLength;
-    }
-    complete = true;
-    return bytes.slice(0, size);
-  } finally {
-    signal.removeEventListener("abort", abort);
-    if (!complete) await reader.cancel().catch(() => {});
-    reader.releaseLock();
-    bytes.fill(0);
-  }
 }
 
 function contentFailure(status: number, bytes: Uint8Array): ArtifactContentResult {

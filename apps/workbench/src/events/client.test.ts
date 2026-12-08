@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import type { DataGroundClient } from "../contracts/client";
+import { createDataGroundClient, type DataGroundClient } from "../contracts/client";
 import { type InvocationEvent, parseInvocationEventStream, replayInvocationEvents } from "./client";
 
 const reference = {
@@ -152,49 +152,35 @@ describe("invocation event replay client", () => {
     }
   });
 
-  it("binds the complete path and Last-Event-ID header", async () => {
-    let options: unknown;
-    const client = {
-      GET: async (_path: string, value: unknown) => {
-        options = value;
-        return { data: frame(event(2)), response: new Response(null, { status: 200 }) };
-      },
-    } as unknown as DataGroundClient;
-
-    const result = await replayInvocationEvents(client, reference, 1);
-
-    assert.equal(result.ok, true);
-    assert.deepEqual(options, {
-      parseAs: "text",
-      params: {
-        header: { "Last-Event-ID": "1" },
-        path: reference,
-        query: { limit: 200 },
+  it("binds the complete path, cursor, credential and cancellation to the raw read", async () => {
+    const requests: Request[] = [];
+    const client = createDataGroundClient("https://api.invalid/", {
+      bearerToken: "fixture",
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        requests.push(request);
+        return new Response(frame(event(request.headers.has("Last-Event-ID") ? 2 : 1)));
       },
     });
-  });
-
-  it("omits Last-Event-ID for the initial replay", async () => {
-    let options: unknown;
-    const client = {
-      GET: async (_path: string, value: unknown) => {
-        options = value;
-        return { data: frame(event(1)), response: new Response(null, { status: 200 }) };
-      },
-    } as unknown as DataGroundClient;
-
-    const result = await replayInvocationEvents(client, reference);
-
-    assert.equal(result.ok, true);
-    assert.deepEqual(options, {
-      parseAs: "text",
-      params: { path: reference, query: { limit: 200 } },
-    });
+    const controller = new AbortController();
+    assert.equal((await replayInvocationEvents(client, reference, 1, controller.signal)).ok, true);
+    assert.equal((await replayInvocationEvents(client, reference)).ok, true);
+    assert.equal(
+      requests[0]?.url,
+      `https://api.invalid/v1/isolation-domains/${reference.isolationDomainId}/invocations/${reference.invocationId}/events?limit=200`,
+    );
+    assert.equal(requests[0]?.headers.get("Last-Event-ID"), "1");
+    assert.equal(requests[1]?.headers.get("Last-Event-ID"), null);
+    assert.equal(requests[0]?.headers.get("Authorization"), "Bearer fixture");
+    assert.equal(requests[0]?.credentials, "omit");
+    assert.equal(requests[0]?.redirect, "error");
+    controller.abort();
+    assert.equal(requests[0]?.signal.aborted, true);
   });
 
   it("accepts an empty successful replay after the confirmed cursor", async () => {
     const client = {
-      GET: async () => ({ response: new Response(null, { status: 200 }) }),
+      fetchInvocationEvents: async () => new Response(null, { status: 200 }),
     } as unknown as DataGroundClient;
 
     const result = await replayInvocationEvents(client, reference, 8);
@@ -205,9 +191,9 @@ describe("invocation event replay client", () => {
   it("fails closed before transport for an invalid resource reference", async () => {
     let requested = false;
     const client = {
-      GET: async () => {
+      fetchInvocationEvents: async () => {
         requested = true;
-        return { data: "", response: new Response(null, { status: 200 }) };
+        return new Response("", { status: 200 });
       },
     } as unknown as DataGroundClient;
 
@@ -240,17 +226,18 @@ describe("invocation event replay client", () => {
 
   it("preserves safe API failures and hides thrown transport details", async () => {
     const apiClient = {
-      GET: async () => ({
-        error: {
-          error: {
-            code: "RESOURCE_NOT_FOUND",
-            correlationId: "cor_00000000000000000001",
-            message: "Invocation was not found.",
-            retryable: false,
-          },
-        },
-        response: new Response(null, { status: 404 }),
-      }),
+      fetchInvocationEvents: async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "RESOURCE_NOT_FOUND",
+              correlationId: "cor_00000000000000000001",
+              message: "Invocation was not found.",
+              retryable: false,
+            },
+          }),
+          { status: 404 },
+        ),
     } as unknown as DataGroundClient;
     const apiResult = await replayInvocationEvents(apiClient, reference);
     assert.equal(apiResult.ok, false);
@@ -260,7 +247,7 @@ describe("invocation event replay client", () => {
     }
 
     const transportClient = {
-      GET: async () => {
+      fetchInvocationEvents: async () => {
         throw new Error("secret upstream details");
       },
     } as unknown as DataGroundClient;
@@ -284,13 +271,11 @@ it("validates page continuation without accepting stalled or malformed pages", a
     ["", frame(event(2)), false],
   ] as const) {
     const client = {
-      GET: async () => ({
-        data: body,
-        response: new Response(null, {
+      fetchInvocationEvents: async () =>
+        new Response(body, {
           status: 200,
           headers: { "X-DataGround-Has-More": header },
         }),
-      }),
     } as unknown as DataGroundClient;
     const result = await replayInvocationEvents(client, reference, 1);
     assert.equal(result.ok, want);
@@ -305,7 +290,7 @@ it("validates page continuation without accepting stalled or malformed pages", a
 
 it("does not accept successful-looking events from an unexpected HTTP status", async () => {
   const client = {
-    GET: async () => ({ data: frame(event(1)), response: new Response(null, { status: 206 }) }),
+    fetchInvocationEvents: async () => new Response(frame(event(1)), { status: 206 }),
   } as unknown as DataGroundClient;
   const result = await replayInvocationEvents(client, reference);
   assert.equal(result.ok, false);

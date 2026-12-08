@@ -48,16 +48,6 @@ function fixture(withActivity = false) {
   let listed = true;
   let question = pendingQuestion();
   const get = vi.fn(async (path: string) => {
-    if (path.endsWith("/events"))
-      return {
-        data: withActivity
-          ? `id: 1\nevent: activity.tool.started\ndata: ${JSON.stringify(event)}\n\n`
-          : "",
-        response: new Response(null, {
-          status: 200,
-          headers: { "X-DataGround-Has-More": "false" },
-        }),
-      };
     if (path.endsWith("/questions/{questionId}"))
       return { data: question, response: new Response(null, { status: 200 }) };
     if (path.endsWith("/questions"))
@@ -90,7 +80,17 @@ function fixture(withActivity = false) {
     return { data: question, response: new Response(null, { status: 200 }) };
   });
   return {
-    client: { GET: get, POST: post } as unknown as DataGroundClient,
+    client: {
+      GET: get,
+      POST: post,
+      fetchInvocationEvents: async () =>
+        new Response(
+          withActivity
+            ? `id: 1\nevent: activity.tool.started\ndata: ${JSON.stringify(event)}\n\n`
+            : "",
+          { status: 200, headers: { "X-DataGround-Has-More": "false" } },
+        ),
+    } as unknown as DataGroundClient,
     get,
     post,
     removeQuestion: () => {
