@@ -1,5 +1,10 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import {
+  compareTimestamps,
+  durationAtMostMilliseconds,
+  isTimestamp,
+} from "../contracts/timestamps";
 
 export type InvocationApproval = components["schemas"]["InvocationApproval"];
 type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
@@ -29,17 +34,10 @@ const patterns = {
   idempotencyKey: /^[A-Za-z0-9._:-]{8,128}$/u,
   invocationId: /^inv_[0-9a-z]{20,32}$/u,
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
-  timestamp: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" && patterns.timestamp.test(value) && !Number.isNaN(Date.parse(value))
-  );
 }
 
 function validReference(reference: InvocationApprovalReference): boolean {
@@ -118,10 +116,15 @@ function validExpiringApproval(value: Record<string, unknown>): boolean {
     !isTimestamp(value.expiresAt)
   )
     return false;
-  const created = Date.parse(value.createdAt),
-    expiry = Date.parse(value.expiresAt),
-    updated = Date.parse(value.updatedAt);
-  if (expiry <= created || expiry > created + 15 * 60_000 || updated < created) return false;
+  const created = value.createdAt;
+  const expiry = value.expiresAt;
+  const updated = value.updatedAt;
+  if (
+    compareTimestamps(expiry, created) <= 0 ||
+    !durationAtMostMilliseconds(created, expiry, 15 * 60_000) ||
+    compareTimestamps(updated, created) < 0
+  )
+    return false;
   const resolved = ["decision", "resolvedBy", "resolvedAt"].every(
     (key) => value[key] !== undefined,
   );
@@ -132,23 +135,24 @@ function validExpiringApproval(value: Record<string, unknown>): boolean {
   if (
     resolved &&
     (!isTimestamp(value.resolvedAt) ||
-      Date.parse(value.resolvedAt) < created ||
-      Date.parse(value.resolvedAt) >= expiry ||
-      Date.parse(value.resolvedAt) > updated)
+      compareTimestamps(value.resolvedAt, created) < 0 ||
+      compareTimestamps(value.resolvedAt, expiry) >= 0 ||
+      compareTimestamps(value.resolvedAt, updated) > 0)
   )
     return false;
   const terminal = ["closed", "expired", "delivery_unknown"].includes(String(value.state));
   if (terminal) {
     if (
       !isTimestamp(value.closedAt) ||
-      Date.parse(value.closedAt) < created ||
-      Date.parse(value.closedAt) > updated ||
+      compareTimestamps(value.closedAt, created) < 0 ||
+      compareTimestamps(value.closedAt, updated) > 0 ||
       !["expired", "runtime-request-cleared", "runtime-ended", "cancelled"].includes(
         String(value.closeReason),
       )
     )
       return false;
-    if (value.closeReason === "expired" && Date.parse(value.closedAt) < expiry) return false;
+    if (value.closeReason === "expired" && compareTimestamps(value.closedAt, expiry) < 0)
+      return false;
     if (value.state === "expired" && value.closeReason !== "expired") return false;
     if (value.state === "closed" && value.closeReason === "expired") return false;
   } else if (value.closedAt !== undefined || value.closeReason !== undefined) return false;

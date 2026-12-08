@@ -1,6 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
-import { compareTimestamps } from "../contracts/timestamps";
+import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 
 type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
 
@@ -60,7 +60,6 @@ const patterns = {
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
   workspaceId: /^wsp_[0-9a-z]{20,32}$/u,
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
-  timestamp: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -80,12 +79,6 @@ function isPositiveInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 1;
 }
 
-function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" && patterns.timestamp.test(value) && !Number.isNaN(Date.parse(value))
-  );
-}
-
 function decodeService(
   value: unknown,
   isolationDomainId: string,
@@ -100,7 +93,7 @@ function decodeService(
     !isPositiveInteger(metadata.version) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
-    Date.parse(metadata.updatedAt) < Date.parse(metadata.createdAt) ||
+    compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
     !boundedString(metadata.createdBy, 128) ||
     !boundedString(value.name, 128) ||
     (value.workspaceId !== undefined &&

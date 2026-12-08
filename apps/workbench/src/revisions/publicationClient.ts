@@ -1,5 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import {
   readServiceRevision,
   type ServiceRevisionFailure,
@@ -34,7 +35,6 @@ const patterns = {
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
   revisionId: /^rev_[0-9a-z]{20,32}$/u,
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
-  timestamp: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -52,12 +52,6 @@ function boundedString(value: unknown, maximum: number, pattern?: RegExp): value
 
 function isPositiveInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 1;
-}
-
-function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" && patterns.timestamp.test(value) && !Number.isNaN(Date.parse(value))
-  );
 }
 
 function canonicalJSON(value: unknown): string | undefined {
@@ -117,7 +111,7 @@ export function isPublishableServiceRevision(revision: ServiceRevisionResource):
     isPositiveInteger(revision.revisionNumber) &&
     isTimestamp(metadata.createdAt) &&
     isTimestamp(metadata.updatedAt) &&
-    Date.parse(metadata.updatedAt) >= Date.parse(metadata.createdAt) &&
+    compareTimestamps(metadata.updatedAt, metadata.createdAt) >= 0 &&
     boundedString(metadata.createdBy, 128) &&
     revision.state === "draft" &&
     boundedString(revision.runtimeProfile, 128) &&
@@ -174,9 +168,9 @@ function decodePublishedRevision(
     !schemaMatches(inputSchema, draft.inputSchema) ||
     !schemaMatches(outputSchema, draft.outputSchema) ||
     !isTimestamp(value.publishedAt) ||
-    Date.parse(metadata.updatedAt) < Date.parse(draft.metadata.updatedAt) ||
-    Date.parse(value.publishedAt) < Date.parse(draft.metadata.updatedAt) ||
-    Date.parse(value.publishedAt) > Date.parse(metadata.updatedAt)
+    compareTimestamps(metadata.updatedAt, draft.metadata.updatedAt) < 0 ||
+    compareTimestamps(value.publishedAt, draft.metadata.updatedAt) < 0 ||
+    compareTimestamps(value.publishedAt, metadata.updatedAt) > 0
   ) {
     return undefined;
   }
@@ -346,7 +340,7 @@ function decodePublicationOperation(
     !boundedString(metadata.createdBy, 128) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
-    Date.parse(metadata.updatedAt) < Date.parse(metadata.createdAt) ||
+    compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
     !boundedString(value.correlationId, 128) ||
     typeof value.observedState !== "string" ||
     !states.includes(value.observedState) ||
@@ -387,7 +381,7 @@ export async function observeServiceRevisionPublication(
     !isPositiveInteger(accepted.generation) ||
     !isTimestamp(accepted.createdAt) ||
     !isTimestamp(accepted.updatedAt) ||
-    Date.parse(accepted.updatedAt) < Date.parse(accepted.createdAt) ||
+    compareTimestamps(accepted.updatedAt, accepted.createdAt) < 0 ||
     accepted.isolationDomainId !== draft.metadata.isolationDomainId ||
     (accepted.resourceId !== undefined && accepted.resourceId !== draft.metadata.id)
   )
@@ -409,10 +403,10 @@ export async function observeServiceRevisionPublication(
     if (
       !operation ||
       operation.id !== accepted.id ||
-      Date.parse(operation.createdAt) !== Date.parse(accepted.createdAt) ||
+      compareTimestamps(operation.createdAt, accepted.createdAt) !== 0 ||
       operation.version < accepted.version ||
       operation.generation < accepted.generation ||
-      Date.parse(operation.updatedAt) < Date.parse(accepted.updatedAt)
+      compareTimestamps(operation.updatedAt, accepted.updatedAt) < 0
     )
       return failure(
         "WORKBENCH_PUBLICATION_OPERATION_MISMATCH",

@@ -8,6 +8,7 @@ import {
 } from "@dataground/ui";
 import { useCallback, useState } from "react";
 import type { DataGroundClient } from "../contracts/client";
+import { compareTimestamps } from "../contracts/timestamps";
 import { useDiscoveryPage } from "../discovery/useDiscoveryPage";
 import {
   listScopeArtifacts,
@@ -46,7 +47,7 @@ export function ScopeArtifactBrowser({
         (sort.direction === "descending" ? -1 : 1) *
         (sort.column === "name"
           ? a.name.localeCompare(b.name)
-          : Date.parse(a.metadata.createdAt) - Date.parse(b.metadata.createdAt)),
+          : compareTimestamps(a.metadata.createdAt, b.metadata.createdAt)),
     );
   const open = (item: ScopeArtifact) => {
     if (canAct()) onOpen(item);

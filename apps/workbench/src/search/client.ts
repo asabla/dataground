@@ -1,6 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
-import { compareTimestamps } from "../contracts/timestamps";
+import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import { scopeRunStates } from "../invocations/client";
 import type { AgentServiceFailure } from "../services/client";
 
@@ -25,10 +25,6 @@ const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown, max: number): v is string =>
   typeof v === "string" && Array.from(v).length <= max && !v.includes("\0");
-const stamp = (v: unknown): v is string =>
-  typeof v === "string" &&
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u.test(v) &&
-  Number.isFinite(Date.parse(v));
 const fold = (v: string) => v.replace(/[A-Z]/gu, (c) => c.toLowerCase());
 export function validSearchText(value: string) {
   return value.length > 0 && Array.from(value).length <= 128 && !/[\p{Cc}\p{Cs}]/u.test(value);
@@ -43,7 +39,7 @@ export function decodeResourceSummary(value: unknown, scope: string): SearchResu
     typeof m.id !== "string" ||
     !patterns[kind].test(m.id) ||
     m.isolationDomainId !== scope ||
-    !stamp(m.createdAt) ||
+    !isTimestamp(m.createdAt) ||
     !text(value.name, 512) ||
     !value.name.trim()
   )

@@ -1,5 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import { isTimestamp } from "../contracts/timestamps";
 
 export type InvocationEvent = components["schemas"]["EventEnvelope"];
 type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
@@ -33,7 +34,6 @@ const resourcePatterns = {
 const MAX_REPLAY_BYTES = 1_048_576;
 const MAX_REPLAY_EVENTS = 500;
 const MAX_EVENT_IDENTITY_LENGTH = 128;
-const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 
 function failure(code: string, message: string, retryable = false): EventReplayResult {
   return { error: { code, message, retryable }, ok: false };
@@ -41,12 +41,6 @@ function failure(code: string, message: string, retryable = false): EventReplayR
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" && timestampPattern.test(value) && !Number.isNaN(Date.parse(value))
-  );
 }
 
 function matchesRequiredString(value: unknown, pattern?: RegExp): value is string {

@@ -1,5 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import { isTimestamp } from "../contracts/timestamps";
 
 type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
 
@@ -115,7 +116,6 @@ const patterns = {
   revisionId: /^rev_[0-9a-z]{20,32}$/u,
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
   state: /^[a-z][a-z0-9-]{0,63}$/u,
-  timestamp: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -128,12 +128,6 @@ function boundedString(value: unknown, maximum: number, pattern?: RegExp): value
     value.length > 0 &&
     value.length <= maximum &&
     (pattern === undefined || pattern.test(value))
-  );
-}
-
-function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" && patterns.timestamp.test(value) && !Number.isNaN(Date.parse(value))
   );
 }
 

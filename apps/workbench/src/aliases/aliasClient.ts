@@ -1,5 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import type { PublishedServiceRevisionResource } from "../revisions/publicationClient";
 
 type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
@@ -53,7 +54,6 @@ const patterns = {
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
   revisionId: /^rev_[0-9a-z]{20,32}$/u,
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
-  timestamp: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -71,12 +71,6 @@ function boundedString(value: unknown, maximum: number, pattern?: RegExp): value
 
 function isPositiveInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 1;
-}
-
-function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === "string" && patterns.timestamp.test(value) && !Number.isNaN(Date.parse(value))
-  );
 }
 
 function isJSONValue(value: unknown, ancestors = new Set<object>()): boolean {
@@ -113,7 +107,7 @@ function validPublishedRevision(revision: PublishedServiceRevisionResource): boo
     isPositiveInteger(revision.revisionNumber) &&
     isTimestamp(metadata.createdAt) &&
     isTimestamp(metadata.updatedAt) &&
-    Date.parse(metadata.updatedAt) >= Date.parse(metadata.createdAt) &&
+    compareTimestamps(metadata.updatedAt, metadata.createdAt) >= 0 &&
     boundedString(metadata.createdBy, 128) &&
     revision.state === "published" &&
     boundedString(revision.runtimeProfile, 128) &&
@@ -130,8 +124,8 @@ function validPublishedRevision(revision: PublishedServiceRevisionResource): boo
     (revision.inputSchema === undefined || validSchema(revision.inputSchema)) &&
     (revision.outputSchema === undefined || validSchema(revision.outputSchema)) &&
     isTimestamp(revision.publishedAt) &&
-    Date.parse(revision.publishedAt) >= Date.parse(metadata.createdAt) &&
-    Date.parse(revision.publishedAt) <= Date.parse(metadata.updatedAt)
+    compareTimestamps(revision.publishedAt, metadata.createdAt) >= 0 &&
+    compareTimestamps(revision.publishedAt, metadata.updatedAt) <= 0
   );
 }
 
@@ -154,7 +148,7 @@ export function isServiceAliasRoutedToRevision(
   return (
     alias.revisionId === revision.metadata.id &&
     isServiceAliasAssignmentScopeValid(revision, alias.name, alias) &&
-    Date.parse(alias.metadata.updatedAt) >= Date.parse(revision.publishedAt)
+    compareTimestamps(alias.metadata.updatedAt, revision.publishedAt) >= 0
   );
 }
 
@@ -174,7 +168,7 @@ function validCurrentAlias(
     isPositiveInteger(metadata.version) &&
     isTimestamp(metadata.createdAt) &&
     isTimestamp(metadata.updatedAt) &&
-    Date.parse(metadata.updatedAt) >= Date.parse(metadata.createdAt) &&
+    compareTimestamps(metadata.updatedAt, metadata.createdAt) >= 0 &&
     boundedString(metadata.createdBy, 128)
   );
 }
@@ -204,7 +198,7 @@ function decodeAlias(
       metadata.createdBy !== current.metadata.createdBy ||
       metadata.generation !== current.metadata.generation + 1 ||
       metadata.version !== current.metadata.version + 1 ||
-      Date.parse(metadata.updatedAt) < Date.parse(current.metadata.updatedAt))
+      compareTimestamps(metadata.updatedAt, current.metadata.updatedAt) < 0)
   ) {
     return undefined;
   }
@@ -226,7 +220,7 @@ function decodeObservedAlias(
     !isPositiveInteger(metadata.version) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
-    Date.parse(metadata.updatedAt) < Date.parse(metadata.createdAt) ||
+    compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
     !boundedString(metadata.createdBy, 128) ||
     value.serviceId !== scope.serviceId ||
     value.name !== name ||
@@ -465,9 +459,9 @@ export async function withdrawServiceAlias(
       alias.metadata.version !== expected.metadata.version + 1 ||
       alias.metadata.generation !== expected.metadata.generation + 1 ||
       alias.metadata.createdBy !== expected.metadata.createdBy ||
-      Date.parse(alias.metadata.createdAt) !== Date.parse(expected.metadata.createdAt) ||
-      Date.parse(alias.metadata.updatedAt) < Date.parse(expected.metadata.updatedAt) ||
-      Date.parse(data.withdrawnAt) !== Date.parse(alias.metadata.updatedAt)
+      compareTimestamps(alias.metadata.createdAt, expected.metadata.createdAt) !== 0 ||
+      compareTimestamps(alias.metadata.updatedAt, expected.metadata.updatedAt) < 0 ||
+      compareTimestamps(data.withdrawnAt, alias.metadata.updatedAt) !== 0
     ) {
       return failure(
         "WORKBENCH_ALIAS_WITHDRAWAL_UNCONFIRMED",

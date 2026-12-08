@@ -1,6 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
-import { compareTimestamps } from "../contracts/timestamps";
+import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import { decodeResourceSummary, type SearchKind } from "../search/client";
 import type { AgentServiceFailure } from "../services/client";
 
@@ -12,10 +12,6 @@ const scopePattern = /^iso_[0-9a-z]{20,32}$/u;
 const cursorPattern = /^[A-Za-z0-9_-]{1,512}$/u;
 const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-const stamp = (v: unknown): v is string =>
-  typeof v === "string" &&
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u.test(v) &&
-  Number.isFinite(Date.parse(v));
 const prefixes: Record<SearchKind, string> = {
   workspace: "wsp",
   "agent-service": "svc",
@@ -120,7 +116,7 @@ export async function listSavedResources(
         !record(raw) ||
         raw.isolationDomainId !== scope ||
         !validSavedReference(raw.kind, raw.resourceId) ||
-        !stamp(raw.savedAt)
+        !isTimestamp(raw.savedAt)
       )
         return invalid();
       const id = raw.resourceId as string;
@@ -197,7 +193,7 @@ export async function setSavedResource(
       value.kind !== request.kind ||
       value.resourceId !== request.resourceId ||
       value.saved !== request.saved ||
-      !stamp(value.updatedAt)
+      !isTimestamp(value.updatedAt)
     )
       return fail(
         "WORKBENCH_SAVED_RESOURCE_RECEIPT_MISMATCH",

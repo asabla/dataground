@@ -1,5 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import { isTimestamp } from "../contracts/timestamps";
 
 export interface ResourceAuditReference {
   isolationDomainId: string;
@@ -21,7 +22,6 @@ const scopePattern = /^iso_[0-9a-z]{20,32}$/u;
 const receiptPattern = /^arr_[0-9a-z]{20,32}$/u;
 const operationPattern = /^op_[0-9a-z]{20,32}$/u;
 const vocabularyPattern = /^[a-z][a-z0-9.-]{0,127}$/u;
-const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 const limit = 50;
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -65,8 +65,7 @@ function decodeRecord(
       "policyDigest",
       "phase",
     ]) ||
-    !text(value.recordedAt, 40, timestampPattern) ||
-    !Number.isFinite(Date.parse(value.recordedAt)) ||
+    !isTimestamp(value.recordedAt) ||
     !text(value.actorId, 256) ||
     !text(value.action, 128, vocabularyPattern) ||
     !text(value.correlationId, 256) ||

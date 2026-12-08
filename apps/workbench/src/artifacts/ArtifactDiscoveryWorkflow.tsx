@@ -8,6 +8,7 @@ import {
 } from "@dataground/ui";
 import { useCallback, useId, useState } from "react";
 import type { DataGroundClient } from "../contracts/client";
+import { compareTimestamps } from "../contracts/timestamps";
 import { useDiscoveryPage } from "../discovery/useDiscoveryPage";
 import {
   type InvocationArtifact,
@@ -54,7 +55,7 @@ export function ArtifactDiscoveryWorkflow({
         (sort.direction === "descending" ? -1 : 1) *
         (sort.column === "name"
           ? left.name.localeCompare(right.name)
-          : Date.parse(left.metadata.createdAt) - Date.parse(right.metadata.createdAt)),
+          : compareTimestamps(left.metadata.createdAt, right.metadata.createdAt)),
     );
   return (
     <section aria-labelledby={titleId} className="invocation-history">

@@ -8,6 +8,7 @@ import {
 } from "@dataground/ui";
 import { useCallback, useState } from "react";
 import type { DataGroundClient } from "../contracts/client";
+import { compareTimestamps } from "../contracts/timestamps";
 import { useDiscoveryPage } from "../discovery/useDiscoveryPage";
 import {
   listScopeInvocations,
@@ -51,7 +52,7 @@ export function ScopeRunBrowser({
         (sort.direction === "descending" ? -1 : 1) *
         (sort.column === "service"
           ? a.serviceName.localeCompare(b.serviceName)
-          : Date.parse(a.metadata.createdAt) - Date.parse(b.metadata.createdAt)),
+          : compareTimestamps(a.metadata.createdAt, b.metadata.createdAt)),
     );
   const open = (item: ScopeInvocationSummary) => {
     if (canAct()) onOpen(item);

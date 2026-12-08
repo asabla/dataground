@@ -1,5 +1,5 @@
 import type { DataGroundClient } from "../contracts/client";
-import { compareTimestamps } from "../contracts/timestamps";
+import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import type { AgentServiceFailure, AgentServiceMetadata } from "../services/client";
 
 export interface WorkspaceResource {
@@ -20,10 +20,6 @@ const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown, max: number): v is string =>
   typeof v === "string" && new TextEncoder().encode(v).length <= max && !v.includes("\0");
-const stamp = (v: unknown): v is string =>
-  typeof v === "string" &&
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(v) &&
-  Number.isFinite(Date.parse(v));
 function decode(value: unknown, scope: string): WorkspaceResource | undefined {
   if (!record(value) || !record(value.metadata)) return;
   const m = value.metadata;
@@ -35,9 +31,9 @@ function decode(value: unknown, scope: string): WorkspaceResource | undefined {
     (m.generation as number) < 1 ||
     !Number.isSafeInteger(m.version) ||
     (m.version as number) < 1 ||
-    !stamp(m.createdAt) ||
-    !stamp(m.updatedAt) ||
-    Date.parse(m.updatedAt) < Date.parse(m.createdAt) ||
+    !isTimestamp(m.createdAt) ||
+    !isTimestamp(m.updatedAt) ||
+    compareTimestamps(m.updatedAt, m.createdAt) < 0 ||
     !text(m.createdBy, 128) ||
     m.createdBy.length === 0 ||
     !text(value.name, 128) ||

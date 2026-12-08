@@ -1,5 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import { isTimestamp } from "../contracts/timestamps";
 import type { InvocationReference } from "./client";
 
 export type WorkspaceRetention = components["schemas"]["WorkspaceRetention"];
@@ -39,8 +40,7 @@ export async function readWorkspaceRetention(
       (data.state === "recorded"
         ? typeof data.artifactId !== "string" ||
           !/^art_[0-9a-z]{20,32}$/u.test(data.artifactId) ||
-          typeof data.recordedAt !== "string" ||
-          !Number.isFinite(Date.parse(data.recordedAt))
+          !isTimestamp(data.recordedAt)
         : data.artifactId !== undefined || data.recordedAt !== undefined)
     ) {
       return {

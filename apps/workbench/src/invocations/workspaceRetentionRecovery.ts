@@ -1,5 +1,6 @@
 import type { DataGroundClient } from "../contracts/client";
 import type { components } from "../contracts/openapi.gen";
+import { isTimestamp } from "../contracts/timestamps";
 import type { InvocationReference } from "./client";
 
 export interface RetentionRecoveryAttempt {
@@ -73,8 +74,7 @@ export async function requestWorkspaceRetentionRecovery(
       data.invocationId !== reference.invocationId ||
       data.state !== "requested" ||
       data.invocationVersion !== attempt.expectedVersion + 1 ||
-      typeof data.deadlineAt !== "string" ||
-      !Number.isFinite(Date.parse(data.deadlineAt)) ||
+      !isTimestamp(data.deadlineAt) ||
       typeof data.correlationId !== "string" ||
       !/^cor_[0-9a-z]{20,32}$/u.test(data.correlationId)
     )
