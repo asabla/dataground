@@ -64,6 +64,7 @@ func TestProviderProfileRegistryDoesNotSerializeConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("construct provider profile registry: %v", err)
 	}
+	//lint:ignore SA9005 Verify the private registry configuration remains excluded from JSON.
 	encoded, err := json.Marshal(registry)
 	if err != nil {
 		t.Fatalf("marshal registry: %v", err)

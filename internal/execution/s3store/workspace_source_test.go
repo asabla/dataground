@@ -64,7 +64,7 @@ func TestWorkspaceSourceStoreRejectsRedirectsAndOversizedResponses(t *testing.T)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch mode {
 				case "redirect":
-					http.Redirect(w, r, target.URL, 302)
+					http.Redirect(w, r, target.URL, http.StatusFound)
 				case "oversized":
 					w.Header().Set("Content-Length", "33554433")
 				case "encoding":

@@ -24,8 +24,10 @@ const (
 
 var (
 	ErrCodexProbeConfiguration = errors.New("invalid Codex runtime probe configuration")
-	ErrCodexProbeOrder         = errors.New("Codex runtime probe order is invalid")
-	ErrCodexProbeObservation   = errors.New("Codex runtime probe observation failed")
+	//lint:ignore ST1005 Preserve the proper name Codex in the existing diagnostic.
+	ErrCodexProbeOrder = errors.New("Codex runtime probe order is invalid")
+	//lint:ignore ST1005 Preserve the proper name Codex in the existing diagnostic.
+	ErrCodexProbeObservation = errors.New("Codex runtime probe observation failed")
 )
 
 type CodexProbeStore interface {

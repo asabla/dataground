@@ -79,6 +79,7 @@ func TestRateLimitedDPoPHandlerRejectsBeforeBindingOrAuthentication(t *testing.T
 	if got.IsolationDomainID() != testDomain || got.CredentialDigest() != sha256.Sum256([]byte(testToken)) {
 		t.Fatalf("rate limit request = %#v", got)
 	}
+	//lint:ignore SA9005 Verify the private request fields remain excluded from JSON.
 	encodedRequest, err := json.Marshal(got)
 	if err != nil {
 		t.Fatalf("encode rate limit request: %v", err)

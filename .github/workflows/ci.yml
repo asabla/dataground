@@ -89,8 +89,8 @@ jobs:
         with:
           go-version-file: .go-version
 
-      - name: Analyze runtime packages
-        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./internal/reference ./internal/reconcile ./internal/runtime/codex
+      - name: Analyze all Go packages
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
       - name: Check invocation and runtime concurrency
         run: go test -race ./internal/lifecycle/invocation ./internal/reconcile ./internal/runtime/codex

@@ -317,9 +317,16 @@ func validOIDCJWTKey(key jose.JSONWebKey) bool {
 			publicKey.E >= 65537 && publicKey.E%2 == 1
 	case *ecdsa.PublicKey:
 		curve := oidcECDSACurveForAlgorithm(key.Algorithm)
-		return curve != nil && publicKey.Curve == curve &&
-			publicKey.X != nil && publicKey.Y != nil &&
-			curve.IsOnCurve(publicKey.X, publicKey.Y)
+		if publicKey == nil || curve == nil || publicKey.Curve != curve {
+			return false
+		}
+		// Bytes requires initialized coordinates, even for malformed imported keys.
+		//lint:ignore SA1019 Inspect only nil coordinates before calling the supported validation API.
+		if publicKey.X == nil || publicKey.Y == nil {
+			return false
+		}
+		_, err := publicKey.Bytes()
+		return err == nil
 	case ed25519.PublicKey:
 		return key.Algorithm == "EdDSA" && len(publicKey) == ed25519.PublicKeySize
 	default:

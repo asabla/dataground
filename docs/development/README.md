@@ -79,6 +79,8 @@ Run `pnpm python:check` for the Python checks alone. uv installs the locked deve
 
 The root lint gate runs the complete non-writing Biome check, including import and export organization, in addition to Go vet. The shared TypeScript configuration rejects unused local declarations and parameters in both workbenches and the design-system packages. Explicit generated-file and immutable evidence exclusions remain in effect.
 
+CI runs the pinned Staticcheck version across all Go packages, including tests and commands. Deliberate negative contract tests and established diagnostic wording use line-scoped, justified lint directives rather than weakening the gate.
+
 The Go test wrapper resolves the operating system's temporary directory to its canonical path before running `go test ./...`. On macOS it uses the short canonical `/private/tmp` root, avoiding both the `/var` symlink alias and Darwin's Unix-socket path limit for security-sensitive fixtures; runtime path validation remains unchanged and fail closed.
 
 It also verifies that the blocked OpenShell and S3 development profiles remain immutable and internally consistent. The ordinary baseline does not start either dependency. GitHub CI separately exercises the enforcement-object transport, invocation-artifact transport, and composed invocation-artifact finalizer/catalog acknowledgement-recovery subsets against the pinned disposable S3 and PostgreSQL candidates; none is a production certification.

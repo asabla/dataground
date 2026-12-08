@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
 	"time"
 	"unicode"
@@ -59,7 +58,7 @@ func (change ProviderCredentialGrantChange) Valid() bool {
 		!providerCredentialRevisionPattern.MatchString(change.RevisionID) ||
 		!validProviderCredentialProfile(change.ProviderProfile) ||
 		change.Purpose != ProviderCredentialPurposeAgentInference ||
-		change.Generation < 1 || change.Generation > math.MaxInt64 ||
+		change.Generation < 1 ||
 		(change.Operation != "activate" && change.Operation != "revoke") ||
 		!validProviderCredentialText(change.ActorID, 256) ||
 		len(change.ReasonDigest) != sha256.Size ||

@@ -288,6 +288,7 @@ func TestRunRejectsInvalidPlanBeforeCollectionOrCleanup(t *testing.T) {
 func TestRunRejectsNilContext(t *testing.T) {
 	t.Parallel()
 
+	//lint:ignore SA1012 Deliberately exercise the documented nil-context rejection.
 	if _, err := Run(nil, validConfig(func(context.Context, CleanupRequest) error {
 		return nil
 	})); !errors.Is(err, ErrInvalidConfiguration) {

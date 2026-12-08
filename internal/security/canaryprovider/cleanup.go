@@ -63,14 +63,8 @@ func New(config Config, manager Manager) (*Adapter, error) {
 		return nil, ErrInvalidConfiguration
 	}
 	return &Adapter{state: &adapterState{
-		runID: config.RunID,
-		ref: execution.ProviderBindingRef{
-			IsolationDomainID: binding.IsolationDomainID,
-			GatewayID:         binding.GatewayID,
-			ID:                binding.ID,
-			Name:              binding.Name,
-			ResourceVersion:   binding.ResourceVersion,
-		},
+		runID:   config.RunID,
+		ref:     execution.ProviderBindingRef(binding),
 		manager: manager,
 	}}, nil
 }

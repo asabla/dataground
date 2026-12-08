@@ -61,7 +61,7 @@ func (change AuditExportRecipientTrustChange) Valid() bool {
 		(change.Operation == "activate" || change.Operation == "revoke") &&
 		operatorAuditDomainPattern.MatchString(change.IsolationDomainID) &&
 		auditExportDeliveryRecipient.MatchString(change.RecipientID) &&
-		change.Generation > 0 && change.Generation <= math.MaxInt64 &&
+		change.Generation > 0 &&
 		validAuditExportRecipientTrustContract(change) &&
 		auditExportDeliveryDigest.MatchString(change.TrustProfileSHA256) &&
 		validAuditExportRecipientTrustKeys(change.Operation, change.KeyIDs) &&

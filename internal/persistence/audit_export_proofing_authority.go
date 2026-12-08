@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"sort"
 
@@ -44,7 +43,7 @@ func (change AuditExportProofingAuthorityChange) Valid() bool {
 		(change.Operation == "activate" || change.Operation == "revoke") &&
 		operatorAuditDomainPattern.MatchString(change.IsolationDomainID) &&
 		auditExportDeliveryRecipient.MatchString(change.AuthorityID) &&
-		change.Generation > 0 && change.Generation <= math.MaxInt64 &&
+		change.Generation > 0 &&
 		change.TrustContract == auditExportRecipientProofingTrustContract &&
 		auditExportDeliveryDigest.MatchString(change.TrustProfileSHA256) &&
 		validAuditExportProofingAuthorityKeys(change.Operation, change.KeyIDs) &&

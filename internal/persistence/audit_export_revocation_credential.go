@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/asabla/dataground/internal/identity"
@@ -48,7 +47,7 @@ func (change AuditExportRevocationCredentialChange) Valid() bool {
 		auditExportDeliveryRecipient.MatchString(change.SourceID) &&
 		auditExportDeliveryDigest.MatchString(change.SourceRegistrySHA256) &&
 		(change.Endpoint == "notice" || change.Endpoint == "trust") &&
-		change.Generation > 0 && change.Generation <= math.MaxInt64 &&
+		change.Generation > 0 &&
 		auditExportDeliveryDigest.MatchString(change.CredentialSHA256) &&
 		validOperatorAuditText(change.ActorID, 256) && len(change.ReasonDigest) == sha256.Size &&
 		operatorAuditExportCorrelation.MatchString(change.CorrelationID)

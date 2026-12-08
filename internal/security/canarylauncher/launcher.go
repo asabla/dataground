@@ -631,13 +631,11 @@ func waitForReady(
 		IsolationDomainID: value.IsolationDomainID,
 		ID:                value.ID,
 	}
-	lastState := value.State
 	for {
 		observation, err := provider.Observe(readyCtx, ref)
 		if err != nil {
 			return execution.Execution{}, ErrLaunch
 		}
-		lastState = observation.State
 		switch observation.State {
 		case "ready":
 			value.State = "ready"
@@ -647,7 +645,7 @@ func waitForReady(
 		}
 		select {
 		case <-readyCtx.Done():
-			return execution.Execution{}, &sandboxReadinessError{state: lastState}
+			return execution.Execution{}, &sandboxReadinessError{state: observation.State}
 		case <-ticker.C:
 		}
 	}

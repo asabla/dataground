@@ -132,7 +132,8 @@ func inspectArchive(archive []byte, expectedDigest, root string) (*Snapshot, err
 		}
 		entry := sourceEntry{name: name, kind: header.Typeflag}
 		switch header.Typeflag {
-		case tar.TypeReg, tar.TypeRegA:
+		// archive/tar.Reader normalizes legacy regular-file headers to TypeReg.
+		case tar.TypeReg:
 			entry.kind = tar.TypeReg
 			if header.Size < 0 || header.Size > MaximumSourceBytes-snapshot.receipt.SourceBytes {
 				return nil, ErrSourceInvalid
