@@ -83,7 +83,7 @@ jobs:
       - name: Upload local release smoke receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: openshell-local-release-smoke-v1
+          name: openshell-local-release-smoke-v1-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/openshell-local-release-receipt.json
           if-no-files-found: error
           retention-days: 14
