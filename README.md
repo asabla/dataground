@@ -19,7 +19,7 @@ Proposed implementation choices in the starter are not confirmed architecture. E
 
 ## Development
 
-The pinned baseline is Go 1.26.5, Node.js 24 LTS, and pnpm 11.15.0. The exact Go and Node versions are recorded in `.go-version` and `.nvmrc`. Install uv 0.13.9 for the locked Python development checks.
+The pinned baseline is Go 1.26.5, Node.js 24 LTS, and pnpm 11.15.0. The exact Go and Node versions are recorded in `.go-version` and `.nvmrc`. Install uv 0.13.9 for the locked Python development checks and ShellCheck 0.12.0 for the standalone shell-script gate.
 
 ```shell
 pnpm install --frozen-lockfile

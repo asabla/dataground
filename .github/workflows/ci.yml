@@ -66,6 +66,19 @@ jobs:
           version: "0.13.9"
           python-version: "3.11"
 
+      - name: Install checksum-pinned ShellCheck
+        run: |
+          release=scripts/shellcheck-release.json
+          version=$(jq -er .version "$release")
+          asset=$(jq -er .linuxX64.asset "$release")
+          digest=$(jq -er .linuxX64.sha256 "$release")
+          archive="$RUNNER_TEMP/$asset"
+          curl --fail --silent --show-error --location --retry 3 --max-redirs 5 \
+            --proto '=https' --tlsv1.2 "https://github.com/koalaman/shellcheck/releases/download/v$version/$asset" --output "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict -
+          tar -xJf "$archive" -C "$RUNNER_TEMP" "shellcheck-v$version/shellcheck"
+          printf '%s\n' "$RUNNER_TEMP/shellcheck-v$version" >> "$GITHUB_PATH"
+
       - name: Check GitHub Actions workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
