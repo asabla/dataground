@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import {
+  checkCredentialCandidate,
+  readCredentialCandidate,
+} from "./openshell-credential-candidate.mjs";
+
 const root = resolve(import.meta.dirname, "..");
 const profilePath = resolve(root, "deploy/openshell/development-profile.json");
 const profile = JSON.parse(await readFile(profilePath, "utf8"));
@@ -10,6 +15,10 @@ const packageJSON = JSON.parse(await readFile(resolve(root, "package.json"), "ut
 const failures = [];
 const fail = (message) => failures.push(message);
 const digestPattern = /@sha256:[a-f0-9]{64}$/;
+
+for (const failure of await checkCredentialCandidate(await readCredentialCandidate())) {
+  fail(failure);
+}
 const expectedSurfaceResourceKinds = {
   "sandbox-process": "sandbox",
   "sandbox-environment": "sandbox",

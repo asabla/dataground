@@ -97,6 +97,12 @@ Stop the local gateway with `pnpm openshell:local:down`. This removes the gatewa
 
 The OpenShell local release workflow also exercises the checked Rosetta policy on the stock `0.1.12` sandbox runtime. It uses a synthetic provider to check the workload identity, read and write access to `/dev/null`, denial for `/dev/zero`, and the absence of the synthetic provider values from a workload environment. The governed worker needs separate release-specific evidence covering the full credential surface, native runtime, and accepted workspace artifacts.
 
+## OpenShell 0.1.12 credential evidence candidate
+
+The [release-specific candidate](../../deploy/openshell/credential-evidence/0.1.12-candidate.json) fixes the upstream commit, all four image roles (including the separate sandbox runtime), Codex version, release package manifest, local topology inputs, provider profile and both policy fixtures by digest. `pnpm openshell:profile:check` checks those exact inputs, the complete qualification requirements and the blocked eligibility flags. Changing an input requires explicit review of the candidate rather than silently carrying older evidence forward.
+
+This is a baseline for qualification, not a live evidence record. The ordinary development topology and two-credential bridge are not the dedicated credential evidence topology. Acceptance still requires a dedicated run-owned topology, a release-specific verifier, complete synthetic-only live coverage, confirmed cleanup and reviewed evidence provenance. The candidate does not satisfy the existing certification manifest or admit a governed worker. The accepted 0.0.86 v3 record, its verifier and its runtime eligibility remain unchanged.
+
 ## Adapter behavior and remaining gates
 
 The development adapter registers gateways, selects only active gateways with required capabilities, reserves deterministic placements, creates deterministic sandboxes, observes ambiguous creation and termination before repetition, starts Codex app-server through non-TTY stdio, retrieves logs, exports files, terminates sandboxes, and lists managed orphans. It invokes the OpenShell binary directly with an argument vector rather than through a shell. Gateway endpoints and native sandbox names remain in protected provider state; returned resources and runtime sessions cannot serialize them.
