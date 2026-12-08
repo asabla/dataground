@@ -181,7 +181,7 @@ export function EventTimelineWorkflow({
   });
   const [boundClient, setBoundClient] = useState(client);
   const requestGeneration = useRef(0);
-  const inFlight = useRef<object | undefined>(undefined);
+  const inFlight = useRef<AbortController | undefined>(undefined);
   const stableReference = useMemo(
     () => ({
       invocationId: reference.invocationId,
@@ -197,13 +197,18 @@ export function EventTimelineWorkflow({
   const loadReplay = useCallback(
     async (afterSequence: number) => {
       if (inFlight.current) return;
-      const request = {};
+      const request = new AbortController();
       inFlight.current = request;
       const generation = ++requestGeneration.current;
       setBoundClient(client);
       const referenceKey = eventReferenceKey(stableReference);
       dispatch({ afterSequence, referenceKey, type: "replay-started" });
-      const result = await replayInvocationEvents(client, stableReference, afterSequence);
+      const result = await replayInvocationEvents(
+        client,
+        stableReference,
+        afterSequence,
+        request.signal,
+      );
       if (requestGeneration.current === generation) {
         dispatch({ referenceKey, result, type: "replay-finished" });
       }
@@ -217,6 +222,7 @@ export function EventTimelineWorkflow({
     void loadReplay(0);
     return () => {
       requestGeneration.current++;
+      inFlight.current?.abort();
       inFlight.current = undefined;
     };
   }, [loadReplay]);

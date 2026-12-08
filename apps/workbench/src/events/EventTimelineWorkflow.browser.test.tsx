@@ -33,27 +33,13 @@ function source() {
   const reads: {
     cursor: number;
     scope: typeof reference;
-    limit: number;
-    resolve: (value: unknown) => void;
+    signal: AbortSignal;
+    resolve: (value: Response) => void;
   }[] = [];
   const client = {
-    GET: (
-      _path: string,
-      options: {
-        params: {
-          path: typeof reference;
-          header?: Record<string, string>;
-          query: { limit: number };
-        };
-      },
-    ) =>
-      new Promise((resolve) => {
-        reads.push({
-          cursor: Number(options.params.header?.["Last-Event-ID"] ?? 0),
-          scope: options.params.path,
-          limit: options.params.query.limit,
-          resolve,
-        });
+    fetchInvocationEvents: (scope: typeof reference, cursor: number, signal: AbortSignal) =>
+      new Promise<Response>((resolve) => {
+        reads.push({ cursor, scope, signal, resolve });
       }),
   } as unknown as DataGroundClient;
   return {
@@ -61,28 +47,29 @@ function source() {
     reads,
     finish: async (index: number, body: string, hasMore: boolean) => {
       await act(async () =>
-        reads[index]?.resolve({
-          data: body,
-          response: new Response(null, {
+        reads[index]?.resolve(
+          new Response(body, {
             status: 200,
             headers: { "X-DataGround-Has-More": String(hasMore) },
           }),
-        }),
+        ),
       );
     },
     fail: async (index: number) => {
       await act(async () =>
-        reads[index]?.resolve({
-          error: {
-            error: {
-              code: "TEMPORARILY_UNAVAILABLE",
-              correlationId: "cor_00000000000000000001",
-              message: "Replay temporarily unavailable.",
-              retryable: true,
-            },
-          },
-          response: new Response(null, { status: 503 }),
-        }),
+        reads[index]?.resolve(
+          new Response(
+            JSON.stringify({
+              error: {
+                code: "TEMPORARILY_UNAVAILABLE",
+                correlationId: "cor_00000000000000000001",
+                message: "Replay temporarily unavailable.",
+                retryable: true,
+              },
+            }),
+            { status: 503 },
+          ),
+        ),
       );
     },
   };
@@ -145,7 +132,6 @@ it("replays more than 500 records in bounded pages, retries the confirmed cursor
   await transport.finish(4, "", false);
   expect(host.textContent).toContain("journal-505");
   expect(transport.reads.map((read) => read.cursor)).toEqual([0, 200, 200, 400, 505]);
-  expect(transport.reads.every((read) => read.limit === 200)).toBe(true);
 });
 
 it("clears prior identity content and discards old page completions across client and invocation changes", async () => {
@@ -160,6 +146,7 @@ it("clears prior identity content and discards old page completions across clien
     root.render(<EventTimelineWorkflow client={second.client} reference={reference} />),
   );
   expect(host.textContent).not.toContain("old-identity");
+  expect(first.reads[1]?.signal.aborted).toBe(true);
   await first.finish(1, page(2, 1, "old-identity"), false);
   expect(host.textContent).not.toContain("old-identity");
   await second.finish(0, page(1, 1, "new-identity"), true);
@@ -170,6 +157,7 @@ it("clears prior identity content and discards old page completions across clien
     root.render(<EventTimelineWorkflow client={second.client} reference={next} />),
   );
   expect(host.textContent).not.toContain("new-identity");
+  expect(second.reads[1]?.signal.aborted).toBe(true);
   await second.finish(1, page(2, 1, "new-identity"), false);
   expect(host.textContent).not.toContain("new-identity");
   await second.finish(2, page(1, 1, "next-invocation", next), false);

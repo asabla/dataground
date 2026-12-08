@@ -59,6 +59,7 @@ it("approval and replay clients use the same verified error projection", async (
   const read = (error: unknown) =>
     ({
       GET: async () => ({ error, response: new Response(null, { status: 403 }) }),
+      fetchInvocationEvents: async () => new Response(JSON.stringify(error), { status: 403 }),
     }) as unknown as DataGroundClient;
   for (const error of [fixture, { error: { ...fixture.error, retryable: "not a boolean" } }]) {
     const approval = await readInvocationApproval(read(error), reference);
