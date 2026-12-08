@@ -775,34 +775,51 @@ func openRuntimeTopologyWorkspace(
 		directory:     directory,
 		directoryInfo: directoryInfo,
 	}
-	if err := os.Mkdir(workspace.statePath, 0o700); err == nil {
-		workspace.stateInfo, err = os.Lstat(workspace.statePath)
-	}
-	if err == nil {
-		err = os.Mkdir(workspace.jwtPath, 0o700)
-	}
-	if err == nil {
-		workspace.jwtInfo, err = os.Lstat(workspace.jwtPath)
-	}
-	if err == nil {
-		err = writeRuntimeTopologyJWT(workspace.jwtPath)
-	}
-	if err == nil {
-		workspace.composeInfo, err = writeRuntimeTopologyFile(workspace.composePath, compose)
-	}
-	if err == nil {
-		workspace.gatewayInfo, err = writeRuntimeTopologyFile(workspace.gatewayPath, gateway)
-	}
-	if err == nil {
-		err = errors.Join(directory.Sync(), parent.Sync())
-	}
-	if err != nil ||
-		!safeRuntimeTopologyDirectory(workspace.stateInfo) ||
-		!safeRuntimeTopologyDirectory(workspace.jwtInfo) {
+	if err := workspace.initialize(compose, gateway); err != nil {
 		workspace.removePartial()
 		return nil, ErrDockerTopologyStart
 	}
 	return workspace, nil
+}
+
+// Initialize in dependency order so a failed directory creation or validation
+// cannot lead to later writes. The caller owns cleanup of the partial workspace.
+func (workspace *runtimeTopologyWorkspace) initialize(compose, gateway []byte) error {
+	var err error
+	workspace.stateInfo, err = createRuntimeTopologyDirectory(workspace.statePath)
+	if err != nil {
+		return err
+	}
+	workspace.jwtInfo, err = createRuntimeTopologyDirectory(workspace.jwtPath)
+	if err != nil {
+		return err
+	}
+	if err := writeRuntimeTopologyJWT(workspace.jwtPath); err != nil {
+		return err
+	}
+	workspace.composeInfo, err = writeRuntimeTopologyFile(workspace.composePath, compose)
+	if err != nil {
+		return err
+	}
+	workspace.gatewayInfo, err = writeRuntimeTopologyFile(workspace.gatewayPath, gateway)
+	if err != nil {
+		return err
+	}
+	return errors.Join(workspace.directory.Sync(), workspace.parent.Sync())
+}
+
+func createRuntimeTopologyDirectory(path string) (os.FileInfo, error) {
+	if err := os.Mkdir(path, 0o700); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !safeRuntimeTopologyDirectory(info) {
+		return nil, ErrDockerTopologyStart
+	}
+	return info, nil
 }
 
 func writeRuntimeTopologyJWT(path string) error {
