@@ -161,7 +161,10 @@ func closeOwnedProbeSessions(t *testing.T, p *ownedDiagnosticProvider, count int
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s.Close() != nil || s.Close() != nil {
+		if err := s.Close(); err != nil {
+			t.Fatal("owner close failed")
+		}
+		if err := s.Close(); err != nil {
 			t.Fatal("owner close replay failed")
 		}
 	}

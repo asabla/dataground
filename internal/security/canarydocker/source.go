@@ -30,8 +30,10 @@ const (
 
 var (
 	ErrInvalidConfiguration = errors.New("invalid Docker credential source configuration")
-	ErrCredentialSource     = errors.New("Docker credential evidence source unavailable")
-	ErrSerialization        = errors.New("Docker credential source cannot be serialized")
+	//lint:ignore ST1005 Preserve the proper name Docker in the existing diagnostic.
+	ErrCredentialSource = errors.New("Docker credential evidence source unavailable")
+	//lint:ignore ST1005 Preserve the proper name Docker in the existing diagnostic.
+	ErrSerialization = errors.New("Docker credential source cannot be serialized")
 
 	runIDPattern       = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	resourcePattern    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$`)

@@ -545,32 +545,6 @@ func (repository *Repository) CompleteInvocationRuntimeApprovalDelivery(
 	return approval, nil
 }
 
-func verifyReservedInvocationRuntimeAttempt(
-	ctx context.Context,
-	querier invocationRuntimeApprovalQuerier,
-	effect EffectRecord,
-) error {
-	var reserved bool
-	err := querier.QueryRow(ctx, `
-		SELECT true
-		FROM invocation_runtime_attempts
-		WHERE isolation_domain_id = $1
-		  AND operation_id = $2
-		  AND effect_id = $3
-		  AND status = 'reserved'
-	`, effect.IsolationDomainID, effect.OperationID, effect.EffectID).Scan(&reserved)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrInvocationRuntimeApprovalConflict
-	}
-	if err != nil {
-		return fmt.Errorf("verify reserved invocation runtime attempt: %w", err)
-	}
-	if !reserved {
-		return ErrInvocationRuntimeApprovalConflict
-	}
-	return nil
-}
-
 func (repository *Repository) recordInvocationRuntimeApprovalEvent(
 	ctx context.Context, tx pgx.Tx, claim OperationClaim, target InvocationRuntimeTarget, approval InvocationRuntimeApproval,
 ) error {

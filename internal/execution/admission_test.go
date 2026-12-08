@@ -137,7 +137,7 @@ func TestAdmissionFailsClosedOnMissingPlanBundleAndProvider(t *testing.T) {
 		t.Fatalf("missing plan error = %v", err)
 	}
 
-	admission, source, provider, request, _, _ = preparedAdmission(t)
+	admission, _, provider, request, _, _ = preparedAdmission(t)
 	provider.selectErr = ErrNoGateway
 	if _, err := admission.Admit(context.Background(), request); !errors.Is(err, ErrNoGateway) {
 		t.Fatalf("placement error = %v", err)

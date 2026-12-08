@@ -16,12 +16,19 @@ import (
 )
 
 var (
-	ErrUnavailable      = errors.New("Rosetta is unavailable")
-	ErrRejected         = errors.New("Rosetta rejected materialization")
-	ErrUnauthorized     = errors.New("Rosetta transport identity was rejected")
-	ErrProtocol         = errors.New("Rosetta protocol response is invalid")
-	ErrIncompatible     = errors.New("Rosetta version or target contract is incompatible")
-	ErrRequestTooLarge  = errors.New("Rosetta materialization request is too large")
+	//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
+	ErrUnavailable = errors.New("Rosetta is unavailable")
+	//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
+	ErrRejected = errors.New("Rosetta rejected materialization")
+	//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
+	ErrUnauthorized = errors.New("Rosetta transport identity was rejected")
+	//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
+	ErrProtocol = errors.New("Rosetta protocol response is invalid")
+	//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
+	ErrIncompatible = errors.New("Rosetta version or target contract is incompatible")
+	//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
+	ErrRequestTooLarge = errors.New("Rosetta materialization request is too large")
+	//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
 	ErrResponseTooLarge = errors.New("Rosetta response is too large")
 )
 
@@ -44,19 +51,24 @@ type Client struct {
 
 func New(config Config, transportClient *http.Client) (*Client, error) {
 	if transportClient == nil {
+		//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
 		return nil, errors.New("Rosetta HTTP client is required")
 	}
 	endpoint, err := url.Parse(config.Endpoint)
 	if err != nil || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
+		//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
 		return nil, errors.New("Rosetta endpoint is invalid")
 	}
 	if endpoint.Path != "" && endpoint.Path != "/" {
+		//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
 		return nil, errors.New("Rosetta endpoint must not include a path")
 	}
 	if endpoint.Scheme != "https" && !(config.AllowInsecureLoopback && endpoint.Scheme == "http" && isLoopbackHost(endpoint.Hostname())) {
+		//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
 		return nil, errors.New("Rosetta endpoint must use HTTPS")
 	}
 	if config.ExpectedCompilerVersion == "" || config.ExpectedTargetContract == "" {
+		//lint:ignore ST1005 Preserve the proper name Rosetta in the existing diagnostic.
 		return nil, errors.New("Rosetta compiler and target contract versions are required")
 	}
 	clientCopy := *transportClient

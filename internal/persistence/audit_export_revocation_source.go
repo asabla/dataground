@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/asabla/dataground/internal/identity"
 	"github.com/jackc/pgx/v5"
@@ -41,7 +40,7 @@ func (change AuditExportRevocationSourceChange) Valid() bool {
 		(change.Purpose == AuditExportRevocationAuthorityPurposeRecipientProof ||
 			change.Purpose == AuditExportRevocationAuthorityPurposeWorkloadIdentity) &&
 		auditExportDeliveryRecipient.MatchString(change.SourceID) &&
-		change.Generation > 0 && change.Generation <= math.MaxInt64 &&
+		change.Generation > 0 &&
 		auditExportDeliveryDigest.MatchString(change.SourceRegistrySHA256) &&
 		validOperatorAuditText(change.ActorID, 256) && len(change.ReasonDigest) == sha256.Size &&
 		operatorAuditExportCorrelation.MatchString(change.CorrelationID)

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/asabla/dataground/internal/identity"
 	"github.com/jackc/pgx/v5"
@@ -49,7 +48,7 @@ func (generation InvocationAuthorizationEntityGeneration) Valid() bool {
 		!invocationPolicyWithdrawalDomainPattern.MatchString(generation.IsolationDomainID) ||
 		!invocationPolicyWithdrawalServicePattern.MatchString(generation.ServiceID) ||
 		!invocationPolicyWithdrawalRevisionPattern.MatchString(generation.RevisionID) ||
-		generation.Generation < 1 || generation.Generation > math.MaxInt64 ||
+		generation.Generation < 1 ||
 		len(generation.EntityDigest) != sha256.Size ||
 		!validInvocationAuthorizationEntityBytes(generation.Entities) ||
 		!invocationPolicyWithdrawalActorPattern.MatchString(generation.PublishedBy) ||
@@ -79,7 +78,7 @@ func (activation InvocationAuthorizationEntityActivation) Valid() bool {
 		invocationPolicyWithdrawalDomainPattern.MatchString(activation.IsolationDomainID) &&
 		invocationPolicyWithdrawalServicePattern.MatchString(activation.ServiceID) &&
 		invocationPolicyWithdrawalRevisionPattern.MatchString(activation.RevisionID) &&
-		activation.Generation > 0 && activation.Generation <= math.MaxInt64 &&
+		activation.Generation > 0 &&
 		len(activation.InstalledPolicyDigest) == sha256.Size &&
 		(len(activation.EffectivePolicyDigest) == 0 ||
 			len(activation.EffectivePolicyDigest) == sha256.Size) &&

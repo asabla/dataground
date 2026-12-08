@@ -388,13 +388,7 @@ func testBinding() execution.ProviderBinding {
 }
 
 func bindingRef(binding execution.ProviderBinding) execution.ProviderBindingRef {
-	return execution.ProviderBindingRef{
-		IsolationDomainID: binding.IsolationDomainID,
-		GatewayID:         binding.GatewayID,
-		ID:                binding.ID,
-		Name:              binding.Name,
-		ResourceVersion:   binding.ResourceVersion,
-	}
+	return execution.ProviderBindingRef(binding)
 }
 
 func presentObservation(binding execution.ProviderBinding) execution.ProviderBindingObservation {

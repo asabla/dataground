@@ -60,7 +60,7 @@ func (change AuditExportWorkloadIdentityChange) Valid() bool {
 		(change.Operation != "activate" && change.Operation != "revoke") ||
 		!operatorAuditDomainPattern.MatchString(change.IsolationDomainID) ||
 		!auditExportDeliveryRecipient.MatchString(change.WorkloadID) ||
-		change.Generation < 1 || change.Generation > math.MaxInt64 ||
+		change.Generation < 1 ||
 		!auditExportDeliveryDigest.MatchString(change.GrantSHA256) ||
 		!auditExportDeliveryDigest.MatchString(change.ClientCertificateSHA256) ||
 		!validOperatorAuditText(change.ActorID, 256) || len(change.ReasonDigest) != sha256.Size ||
