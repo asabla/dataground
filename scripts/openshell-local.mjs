@@ -27,11 +27,12 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import release from "../deploy/openshell/local/release.json" with { type: "json" };
 
+const localStateName = `openshell-local-v${release.version.replaceAll(".", "-")}`;
 const expectedOpenShellVersion = `openshell ${release.version}`;
 const composeArguments = [
   "compose",
   "--project-name",
-  "dataground-openshell-local-v019",
+  `dataground-${localStateName}`,
   "--file",
   "deploy/openshell/local/docker-compose.yml",
 ];
@@ -165,7 +166,7 @@ export function ensureLocalGatewayJWT(stateRoot) {
 }
 
 function defaultStateRoot() {
-  return join(realpathSync(homedir()), ".local", "state", "dataground", "openshell-local-v019");
+  return join(realpathSync(homedir()), ".local", "state", "dataground", localStateName);
 }
 
 function requirePinnedOpenShell() {

@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+version=$(jq -er .version deploy/openshell/local/release.json)
+suffix="v${version//./-}"
+project="dataground-openshell-local-$suffix"
+sandbox_namespace="dataground-local-$suffix"
+
 # This check owns the local Compose project and assumes an isolated Docker host.
-test -z "$(docker ps --all --quiet --filter label=com.docker.compose.project=dataground-openshell-local-v019)"
+test -z "$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project")"
 
 GOMODCACHE=$(go env GOMODCACHE)
 GOCACHE=$(go env GOCACHE)
@@ -12,7 +17,6 @@ export HOME="$temporary_home"
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME
 gateway=http://127.0.0.1:8080
 workload=$(jq -er .images.workload deploy/openshell/local/release.json)
-version=$(jq -er .version deploy/openshell/local/release.json)
 profile=deploy/openshell/local/providers/dataground-codex-chatgpt.yaml
 provider=dg-release-synthetic
 sandbox=dg-release-smoke
@@ -26,8 +30,8 @@ cleanup() {
   local status=$?
   trap - EXIT
   if (( status != 0 )); then
-    docker ps --all --filter label=openshell.sandbox_namespace=dataground-local-v019
-    docker logs --tail 100 dataground-openshell-local-v019-gateway-1 || true
+    docker ps --all --filter "label=openshell.sandbox_namespace=$sandbox_namespace"
+    docker logs --tail 100 "$project-gateway-1" || true
     if [[ "$started" == true ]]; then
       "${cli[@]}" sandbox delete "$sandbox" "$strict_sandbox" "$foreground" "$provider_free" || true
       "${cli[@]}" provider delete "$provider" || true
@@ -154,4 +158,4 @@ DATAGROUND_TEST_OPENSHELL_RELEASE_ROOT="$PWD" \
 
 "${cli[@]}" provider delete "$provider"
 "${cli[@]}" provider list --output json | jq -e '.providers == [] and .next_page_token == ""'
-test -z "$(docker ps --all --quiet --filter label=openshell.sandbox_namespace=dataground-local-v019)"
+test -z "$(docker ps --all --quiet --filter "label=openshell.sandbox_namespace=$sandbox_namespace")"

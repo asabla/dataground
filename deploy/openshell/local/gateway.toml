@@ -1,4 +1,4 @@
-# Derived from OpenShell v0.1.9 deploy/docker under Apache-2.0.
+# Derived from OpenShell v0.1.12 deploy/docker under Apache-2.0.
 # This loopback-only profile is for ordinary local development, not evidence production.
 [openshell]
 version = 2
@@ -21,14 +21,14 @@ allow_unauthenticated_users = true
 signing_key_path = "/run/dataground-local/gateway-jwt/signing.pem"
 public_key_path = "/run/dataground-local/gateway-jwt/public.pem"
 kid_path = "/run/dataground-local/gateway-jwt/kid"
-gateway_id = "dataground-local-v019"
+gateway_id = "dataground-local-v0-1-12"
 
 [openshell.drivers.docker]
 default_image = "ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:aeef1c63f00e2913ea002ccb3aaf925f338b5c5d70e63576f0d95c16a138044e"
-sandbox_runtime_image = "ghcr.io/nvidia/openshell/sandbox@sha256:e57d07cd6cc1fc314b80368d6b51ec6fbf825fb62cd8f081312941180846866f"
-supervisor_image = "ghcr.io/nvidia/openshell/supervisor@sha256:f1ec231b5dbe5b6a40c33acb2ac847995aabb959a56134ef6d7d7aa4f43199d3"
+sandbox_runtime_image = "quay.io/ai-openshell/sandbox@sha256:df6123b3de3b546e669165facec25e66fd949da08ba458effb90e48746f20362"
+supervisor_image = "quay.io/ai-openshell/supervisor@sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f"
 image_pull_policy = "if_not_present"
-sandbox_label = "dataground-local-v019"
+sandbox_label = "dataground-local-v0-1-12"
 # The supervisor runs on the host network and uses the published loopback port.
 enable_bind_mounts = false
 sandbox_pids_limit = 2048

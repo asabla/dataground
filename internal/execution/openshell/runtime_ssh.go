@@ -2,9 +2,14 @@ package openshell
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -74,11 +79,34 @@ type sshRuntimeSession struct {
 }
 
 func openSSHRuntime(ctx context.Context, proxy execution.RuntimeSession, cancel context.CancelFunc) (execution.RuntimeSession, error) {
-	return openSSHCommand(ctx, proxy, cancel, "codex app-server")
+	return openSSHCommand(ctx, proxy, cancel, "codex app-server", "")
+}
+
+func validHostKeyFingerprint(value string) bool {
+	payload, ok := strings.CutPrefix(value, "SHA256:")
+	if !ok || len(payload) != 43 {
+		return false
+	}
+	decoded, err := base64.RawStdEncoding.Strict().DecodeString(payload)
+	return err == nil && len(decoded) == sha256.Size
+}
+
+func privateHostKeyPin() (string, func(), error) {
+	directory, err := os.MkdirTemp("", "dataground-openshell-host-key-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(directory) }
+	path, err := filepath.Abs(filepath.Join(directory, "known-hosts"))
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return path, cleanup, nil
 }
 
 // Only adapter-owned commands may enter this private transport.
-func openSSHCommand(ctx context.Context, proxy execution.RuntimeSession, cancel context.CancelFunc, command string) (execution.RuntimeSession, error) {
+func openSSHCommand(ctx context.Context, proxy execution.RuntimeSession, cancel context.CancelFunc, command, fingerprint string) (execution.RuntimeSession, error) {
 	link := newRuntimeProxyLink(proxy, cancel)
 	accepted := false
 	defer func() {
@@ -94,13 +122,12 @@ func openSSHCommand(ctx context.Context, proxy execution.RuntimeSession, cancel 
 	_ = link.local.SetDeadline(deadline)
 	connection, channels, requests, err := ssh.NewClientConn(link.local, "openshell-owned-proxy", &ssh.ClientConfig{
 		User: "sandbox",
-		// OpenShell 0.0.86 authorizes the exact sandbox through its authorized SSH
-		// session tunnel and does not publish a host-key fingerprint. Peer identity
-		// therefore comes from that gateway, as in OpenShell's own SSH client. This
-		// callback is confined to the private pipe above; never use it for a direct
-		// network connection or broaden the loopback deployment profile.
-		HostKeyCallback: func(_ string, remote net.Addr, _ ssh.PublicKey) error {
-			if remote != link.local.RemoteAddr() {
+		// The current workspace release publishes a host-key fingerprint, which
+		// must match the peer in addition to the CLI's own verification. The two
+		// legacy releases rely on their authorized gateway tunnel. This callback
+		// is confined to the private pipe and never permits a direct network dial.
+		HostKeyCallback: func(_ string, remote net.Addr, key ssh.PublicKey) error {
+			if remote != link.local.RemoteAddr() || (fingerprint != "" && ssh.FingerprintSHA256(key) != fingerprint) {
 				return ErrRuntimeTransport
 			}
 			return nil

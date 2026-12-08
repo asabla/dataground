@@ -189,7 +189,7 @@ func (provider *Provider) Check(ctx context.Context) error {
 		return ErrProviderFailure
 	}
 	if provider.usesWorkspaceCLI() {
-		if strings.TrimSpace(string(result.Stdout)) != "openshell "+WorkspaceCLIVersion {
+		if strings.TrimSpace(string(result.Stdout)) != "openshell "+strings.TrimPrefix(provider.expected, "v") {
 			return errors.New("OpenShell CLI does not match the selected release")
 		}
 		return nil
@@ -508,12 +508,20 @@ func (provider *Provider) startSandboxCommand(ctx context.Context, ref execution
 	if err != nil || !provider.validRuntimeTarget(ref, current, currentGateway) || current.PlacementID != entry.PlacementID || current.OperationID != entry.OperationID || current.Execution.GatewayID != entry.Execution.GatewayID {
 		return nil, ErrRuntimeTransport
 	}
+	var fingerprint string
 	if provider.usesWorkspaceCLI() {
 		if err := provider.checkWorkspaceGateway(setupCtx, gateway.Endpoint); err != nil {
 			return nil, ErrRuntimeTransport
 		}
-		if err := provider.checkWorkspaceSandbox(setupCtx, gateway.Endpoint, current, true); err != nil {
+		sandbox, err := provider.getWorkspaceSandbox(setupCtx, gateway.Endpoint, current, true)
+		if err != nil {
 			return nil, ErrRuntimeTransport
+		}
+		if provider.requiresPublishedHostKey() {
+			if !validHostKeyFingerprint(sandbox.HostKeyFingerprint) {
+				return nil, ErrRuntimeTransport
+			}
+			fingerprint = sandbox.HostKeyFingerprint
 		}
 	}
 	// The proxy owns authentication and exact named-sandbox resolution. Keep its
@@ -527,6 +535,15 @@ func (provider *Provider) startSandboxCommand(ctx context.Context, ref execution
 	if provider.usesWorkspaceCLI() {
 		args = append(args, "--workspace", localWorkspace)
 	}
+	if fingerprint != "" {
+		pin, cleanup, err := privateHostKeyPin()
+		if err != nil {
+			cancel()
+			return nil, ErrRuntimeTransport
+		}
+		defer cleanup()
+		args = append(args, "--known-hosts", pin)
+	}
 	proxy, err := provider.runner.Start(proxyCtx, provider.binary, args...)
 	setupActive := stopSetup() && setupCtx.Err() == nil
 	if err != nil || proxy == nil || !setupActive {
@@ -537,7 +554,7 @@ func (provider *Provider) startSandboxCommand(ctx context.Context, ref execution
 		}
 		return nil, ErrRuntimeTransport
 	}
-	return openSSHCommand(ctx, proxy, cancel, command)
+	return openSSHCommand(ctx, proxy, cancel, command, fingerprint)
 }
 
 func (provider *Provider) Logs(ctx context.Context, request execution.LogRequest) ([]byte, error) {
@@ -794,8 +811,9 @@ func (provider *Provider) gatewayArgs(endpoint string, args ...string) []string 
 
 type sandboxView struct {
 	workspaceResource
-	Phase  string            `json:"phase"`
-	Labels map[string]string `json:"labels"`
+	Phase              string            `json:"phase"`
+	Labels             map[string]string `json:"labels"`
+	HostKeyFingerprint string            `json:"host_key_fingerprint"`
 }
 
 func (sandbox sandboxView) matchesExecution(isolationDomainID, executionID, operationID string) bool {
