@@ -1,4 +1,5 @@
 import type { InvocationComposerField as PresentedField } from "@dataground/patterns";
+import { isRecord } from "../contracts/decoders";
 
 export interface InvocationComposerField extends PresentedField {
   enum?: readonly string[];
@@ -35,10 +36,6 @@ const propertyKeys = {
   integer: new Set([...sharedKeys, "maximum", "minimum"]),
   boolean: new Set(sharedKeys),
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function boundedText(value: unknown, maximum: number): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= maximum;

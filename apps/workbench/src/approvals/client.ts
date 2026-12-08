@@ -1,4 +1,5 @@
 import type { DataGroundClient } from "../contracts/client";
+import { decodeErrorEnvelope, isRecord } from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import {
   compareTimestamps,
@@ -36,10 +37,6 @@ const patterns = {
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function validReference(reference: InvocationApprovalReference): boolean {
   return (
     patterns.approvalId.test(reference.approvalId) &&
@@ -56,7 +53,7 @@ function invalidRequestResult(message: string): ApprovalResult {
 }
 
 function failedResult(error: ErrorEnvelope | undefined, status: number): ApprovalResult {
-  const problem = error?.error;
+  const problem = decodeErrorEnvelope(error);
   if (problem) {
     return {
       error: {

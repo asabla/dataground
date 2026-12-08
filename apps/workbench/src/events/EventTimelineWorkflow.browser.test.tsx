@@ -76,6 +76,7 @@ function source() {
           error: {
             error: {
               code: "TEMPORARILY_UNAVAILABLE",
+              correlationId: "cor_00000000000000000001",
               message: "Replay temporarily unavailable.",
               retryable: true,
             },

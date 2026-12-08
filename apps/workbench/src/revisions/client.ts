@@ -1,4 +1,10 @@
 import type { DataGroundClient } from "../contracts/client";
+import {
+  decodeErrorEnvelope,
+  isNonEmptyUtf8String,
+  isPositiveInteger,
+  isRecord,
+} from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 
@@ -174,29 +180,11 @@ const createPath = "/v1/isolation-domains/{isolationDomainId}/agent-services/{se
 const maximumRequestBytes = 1 << 20;
 const patterns = {
   cursor: /^[A-Za-z0-9_-]{1,512}$/u,
-  errorCode: /^[A-Z][A-Z0-9_]{2,63}$/u,
   idempotencyKey: /^[A-Za-z0-9._:-]{8,128}$/u,
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
   revisionId: /^rev_[0-9a-z]{20,32}$/u,
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function boundedString(value: unknown, maximum: number, pattern?: RegExp): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    new TextEncoder().encode(value).byteLength <= maximum &&
-    (pattern === undefined || pattern.test(value))
-  );
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 1;
-}
 
 function canonicalJSON(value: unknown): string | undefined {
   const visit = (candidate: unknown): unknown => {
@@ -239,9 +227,9 @@ function normalizeRequest(
   const requiredCapabilities = request.requiredCapabilities.map((capability) => capability.trim());
   const encoder = new TextEncoder();
   if (
-    !boundedString(runtimeProfile, 128) ||
+    !isNonEmptyUtf8String(runtimeProfile, 128) ||
     requiredCapabilities.some(
-      (capability) => !boundedString(capability, 128) || capability.includes("\0"),
+      (capability) => !isNonEmptyUtf8String(capability, 128) || capability.includes("\0"),
     ) ||
     new Set(requiredCapabilities).size !== requiredCapabilities.length
   ) {
@@ -283,14 +271,14 @@ function decodeRevision(
   if (!isRecord(value) || !isRecord(value.metadata)) return undefined;
   const metadata = value.metadata;
   if (
-    !boundedString(metadata.id, 36, patterns.revisionId) ||
+    !isNonEmptyUtf8String(metadata.id, 36, patterns.revisionId) ||
     metadata.isolationDomainId !== isolationDomainId ||
     !isPositiveInteger(metadata.generation) ||
     !isPositiveInteger(metadata.version) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
     compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
-    !boundedString(metadata.createdBy, 128) ||
+    !isNonEmptyUtf8String(metadata.createdBy, 128) ||
     value.serviceId !== serviceId ||
     !isPositiveInteger(value.revisionNumber) ||
     value.state !== "draft" ||
@@ -340,25 +328,25 @@ function decodeRevisionHistory(
   const state = value.state;
   const publishedAt = value.publishedAt;
   if (
-    !boundedString(metadata.id, 36, patterns.revisionId) ||
+    !isNonEmptyUtf8String(metadata.id, 36, patterns.revisionId) ||
     metadata.isolationDomainId !== isolationDomainId ||
     !isPositiveInteger(metadata.generation) ||
     !isPositiveInteger(metadata.version) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
     compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
-    !boundedString(metadata.createdBy, 128) ||
+    !isNonEmptyUtf8String(metadata.createdBy, 128) ||
     value.serviceId !== serviceId ||
     !isPositiveInteger(value.revisionNumber) ||
     (state !== "draft" && state !== "published" && state !== "retired") ||
-    !boundedString(value.runtimeProfile, 128) ||
+    !isNonEmptyUtf8String(value.runtimeProfile, 128) ||
     value.runtimeProfile !== value.runtimeProfile.trim() ||
     value.runtimeProfile.includes("\0") ||
     !Array.isArray(value.requiredCapabilities) ||
     value.requiredCapabilities.length > 8192 ||
     value.requiredCapabilities.some(
       (capability) =>
-        !boundedString(capability, 128) ||
+        !isNonEmptyUtf8String(capability, 128) ||
         capability !== capability.trim() ||
         capability.includes("\0"),
     ) ||
@@ -448,14 +436,8 @@ function failedResult(
   error: ErrorEnvelope | undefined,
   status: number,
 ): Extract<ServiceRevisionCreateResult, { ok: false }> {
-  const problem = error?.error;
-  if (
-    problem &&
-    boundedString(problem.code, 64, patterns.errorCode) &&
-    boundedString(problem.message, 512) &&
-    boundedString(problem.correlationId, 128) &&
-    typeof problem.retryable === "boolean"
-  ) {
+  const problem = decodeErrorEnvelope(error);
+  if (problem) {
     return {
       error: {
         code: problem.code,

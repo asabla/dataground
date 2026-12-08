@@ -1,4 +1,5 @@
 import type { DataGroundClient } from "../contracts/client";
+import { isNonEmptyUtf8String, isRecord } from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { isTimestamp } from "../contracts/timestamps";
 
@@ -23,14 +24,9 @@ const receiptPattern = /^arr_[0-9a-z]{20,32}$/u;
 const operationPattern = /^op_[0-9a-z]{20,32}$/u;
 const vocabularyPattern = /^[a-z][a-z0-9.-]{0,127}$/u;
 const limit = 50;
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 function text(value: unknown, maximum: number, pattern?: RegExp): value is string {
   return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    new TextEncoder().encode(value).byteLength <= maximum &&
+    isNonEmptyUtf8String(value, maximum) &&
     !/[\p{Cc}\p{Cs}]/u.test(value) &&
     (pattern === undefined || pattern.test(value))
   );
@@ -51,7 +47,7 @@ function decodeRecord(
   kind: ResourceAuditReference["resourceType"],
 ): value is ResourceAuditRecord {
   if (
-    !record(value) ||
+    !isRecord(value) ||
     !exactKeys(value, [
       "id",
       "source",
@@ -104,7 +100,7 @@ function decodePage(
   cursor?: string,
 ): ResourceAuditPage | undefined {
   if (
-    !record(value) ||
+    !isRecord(value) ||
     !exactKeys(value, [
       "schemaVersion",
       "isolationDomainId",
@@ -149,8 +145,8 @@ const invalid = (): ResourceAuditRead => ({
 });
 function failure(status: number, value: unknown): ResourceAuditRead {
   const correlationId =
-    record(value) &&
-    record(value.error) &&
+    isRecord(value) &&
+    isRecord(value.error) &&
     text(value.error.correlationId, 36, /^cor_[0-9a-z]{20,32}$/u)
       ? value.error.correlationId
       : undefined;

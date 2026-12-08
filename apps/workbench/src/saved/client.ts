@@ -1,4 +1,5 @@
 import type { DataGroundClient } from "../contracts/client";
+import { decodeErrorEnvelope, isRecord } from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import { decodeResourceSummary, type SearchKind } from "../search/client";
@@ -10,8 +11,6 @@ type Result<T> = ({ ok: true } & T) | { ok: false; error: AgentServiceFailure };
 const root = "/v1/isolation-domains/{isolationDomainId}/saved-resources";
 const scopePattern = /^iso_[0-9a-z]{20,32}$/u;
 const cursorPattern = /^[A-Za-z0-9_-]{1,512}$/u;
-const record = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const prefixes: Record<SearchKind, string> = {
   workspace: "wsp",
   "agent-service": "svc",
@@ -44,32 +43,19 @@ function responseFailure(
   mutation = false,
 ): { ok: false; error: AgentServiceFailure } {
   const unknown = mutation && status >= 500;
-  if (record(error) && record(error.error)) {
-    const p = error.error;
-    if (
-      typeof p.code === "string" &&
-      /^[A-Z][A-Z0-9_]{2,63}$/u.test(p.code) &&
-      typeof p.message === "string" &&
-      p.message.length > 0 &&
-      p.message.length <= 512 &&
-      !p.message.includes("\0") &&
-      typeof p.correlationId === "string" &&
-      p.correlationId.length > 0 &&
-      p.correlationId.length <= 128 &&
-      typeof p.retryable === "boolean"
-    )
-      return {
-        ok: false,
-        error: {
-          code: p.code,
-          message: p.message,
-          correlationId: p.correlationId,
-          retryable: p.retryable,
-          status,
-          ...(unknown ? { outcomeUnknown: true } : {}),
-        },
-      };
-  }
+  const p = decodeErrorEnvelope(error);
+  if (p)
+    return {
+      ok: false,
+      error: {
+        code: p.code,
+        message: p.message,
+        correlationId: p.correlationId,
+        retryable: p.retryable,
+        status,
+        ...(unknown ? { outcomeUnknown: true } : {}),
+      },
+    };
   return fail(
     "WORKBENCH_SAVED_RESOURCE_UNAVAILABLE",
     mutation
@@ -105,7 +91,7 @@ export async function listSavedResources(
     const value: unknown = data;
     if (
       response.status !== 200 ||
-      !record(value) ||
+      !isRecord(value) ||
       !Array.isArray(value.items) ||
       value.items.length > 50
     )
@@ -113,7 +99,7 @@ export async function listSavedResources(
     const items: SavedResource[] = [];
     for (const raw of value.items) {
       if (
-        !record(raw) ||
+        !isRecord(raw) ||
         raw.isolationDomainId !== scope ||
         !validSavedReference(raw.kind, raw.resourceId) ||
         !isTimestamp(raw.savedAt)
@@ -188,7 +174,7 @@ export async function setSavedResource(
     const value: unknown = data;
     if (
       response.status !== 200 ||
-      !record(value) ||
+      !isRecord(value) ||
       value.isolationDomainId !== scope ||
       value.kind !== request.kind ||
       value.resourceId !== request.resourceId ||

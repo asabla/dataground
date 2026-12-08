@@ -1,4 +1,5 @@
 import type { DataGroundClient } from "../contracts/client";
+import { decodeErrorEnvelope, isBoundedUtf8String, isRecord } from "../contracts/decoders";
 import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import type { AgentServiceFailure, AgentServiceMetadata } from "../services/client";
 
@@ -16,12 +17,10 @@ const root = "/v1/isolation-domains/{isolationDomainId}/workspaces";
 const workspacePattern = /^wsp_[0-9a-z]{20,32}$/u;
 const scopePattern = /^iso_[0-9a-z]{20,32}$/u;
 const cursorPattern = /^[A-Za-z0-9_-]{1,512}$/u;
-const record = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown, max: number): v is string =>
-  typeof v === "string" && new TextEncoder().encode(v).length <= max && !v.includes("\0");
+  isBoundedUtf8String(v, max) && !v.includes("\0");
 function decode(value: unknown, scope: string): WorkspaceResource | undefined {
-  if (!record(value) || !record(value.metadata)) return;
+  if (!isRecord(value) || !isRecord(value.metadata)) return;
   const m = value.metadata;
   if (
     typeof m.id !== "string" ||
@@ -70,28 +69,18 @@ function responseFailure(
   error: unknown,
   status: number,
 ): { ok: false; error: AgentServiceFailure } {
-  if (record(error) && record(error.error)) {
-    const p = error.error;
-    if (
-      text(p.code, 64) &&
-      /^[A-Z][A-Z0-9_]{2,63}$/u.test(p.code) &&
-      text(p.message, 512) &&
-      p.message.length > 0 &&
-      text(p.correlationId, 128) &&
-      p.correlationId.length > 0 &&
-      typeof p.retryable === "boolean"
-    )
-      return {
-        ok: false,
-        error: {
-          code: p.code,
-          message: p.message,
-          correlationId: p.correlationId,
-          retryable: p.retryable,
-          status,
-        },
-      };
-  }
+  const p = decodeErrorEnvelope(error);
+  if (p)
+    return {
+      ok: false,
+      error: {
+        code: p.code,
+        message: p.message,
+        correlationId: p.correlationId,
+        retryable: p.retryable,
+        status,
+      },
+    };
   return failure(
     "WORKBENCH_INVALID_RESPONSE",
     "DataGround returned a workspace response that could not be verified.",
@@ -124,7 +113,7 @@ export async function listWorkspaces(
     const value: unknown = data;
     if (
       response.status !== 200 ||
-      !record(value) ||
+      !isRecord(value) ||
       !Array.isArray(value.items) ||
       value.items.length > 100
     )

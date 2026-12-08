@@ -1,4 +1,10 @@
 import type { DataGroundClient } from "../contracts/client";
+import {
+  decodeErrorEnvelope,
+  isNonEmptyUtf8String,
+  isPositiveInteger,
+  isRecord,
+} from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import type { PublishedServiceRevisionResource } from "../revisions/publicationClient";
@@ -49,29 +55,11 @@ const assignPath =
 const patterns = {
   aliasId: /^als_[0-9a-z]{20,32}$/u,
   aliasName: /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/u,
-  errorCode: /^[A-Z][A-Z0-9_]{2,63}$/u,
   idempotencyKey: /^[A-Za-z0-9._:-]{8,128}$/u,
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
   revisionId: /^rev_[0-9a-z]{20,32}$/u,
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function boundedString(value: unknown, maximum: number, pattern?: RegExp): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    new TextEncoder().encode(value).byteLength <= maximum &&
-    (pattern === undefined || pattern.test(value))
-  );
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 1;
-}
 
 function isJSONValue(value: unknown, ancestors = new Set<object>()): boolean {
   if (
@@ -108,15 +96,15 @@ function validPublishedRevision(revision: PublishedServiceRevisionResource): boo
     isTimestamp(metadata.createdAt) &&
     isTimestamp(metadata.updatedAt) &&
     compareTimestamps(metadata.updatedAt, metadata.createdAt) >= 0 &&
-    boundedString(metadata.createdBy, 128) &&
+    isNonEmptyUtf8String(metadata.createdBy, 128) &&
     revision.state === "published" &&
-    boundedString(revision.runtimeProfile, 128) &&
+    isNonEmptyUtf8String(revision.runtimeProfile, 128) &&
     revision.runtimeProfile === revision.runtimeProfile.trim() &&
     !revision.runtimeProfile.includes("\0") &&
     Array.isArray(revision.requiredCapabilities) &&
     revision.requiredCapabilities.every(
       (capability) =>
-        boundedString(capability, 128) &&
+        isNonEmptyUtf8String(capability, 128) &&
         capability === capability.trim() &&
         !capability.includes("\0"),
     ) &&
@@ -136,7 +124,7 @@ export function isServiceAliasAssignmentScopeValid(
 ): boolean {
   return (
     validPublishedRevision(revision) &&
-    boundedString(name, 63, patterns.aliasName) &&
+    isNonEmptyUtf8String(name, 63, patterns.aliasName) &&
     (current === undefined || validCurrentAlias(current, revision, name))
   );
 }
@@ -169,7 +157,7 @@ function validCurrentAlias(
     isTimestamp(metadata.createdAt) &&
     isTimestamp(metadata.updatedAt) &&
     compareTimestamps(metadata.updatedAt, metadata.createdAt) >= 0 &&
-    boundedString(metadata.createdBy, 128)
+    isNonEmptyUtf8String(metadata.createdBy, 128)
   );
 }
 
@@ -214,17 +202,17 @@ function decodeObservedAlias(
     return undefined;
   const metadata = value.metadata;
   if (
-    !boundedString(metadata.id, 36, patterns.aliasId) ||
+    !isNonEmptyUtf8String(metadata.id, 36, patterns.aliasId) ||
     metadata.isolationDomainId !== scope.isolationDomainId ||
     !isPositiveInteger(metadata.generation) ||
     !isPositiveInteger(metadata.version) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
     compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
-    !boundedString(metadata.createdBy, 128) ||
+    !isNonEmptyUtf8String(metadata.createdBy, 128) ||
     value.serviceId !== scope.serviceId ||
     value.name !== name ||
-    !boundedString(value.revisionId, 36, patterns.revisionId)
+    !isNonEmptyUtf8String(value.revisionId, 36, patterns.revisionId)
   ) {
     return undefined;
   }
@@ -245,14 +233,8 @@ function decodeObservedAlias(
 }
 
 function responseFailure(error: ErrorEnvelope | undefined, status: number): ServiceAliasFailure {
-  const problem = error?.error;
-  if (
-    problem &&
-    boundedString(problem.code, 64, patterns.errorCode) &&
-    boundedString(problem.message, 512) &&
-    boundedString(problem.correlationId, 128) &&
-    typeof problem.retryable === "boolean"
-  ) {
+  const problem = decodeErrorEnvelope(error);
+  if (problem) {
     return {
       code: problem.code,
       correlationId: problem.correlationId,
@@ -349,7 +331,7 @@ export async function readServiceAlias(
   if (
     !patterns.isolationDomainId.test(scope.isolationDomainId) ||
     !patterns.serviceId.test(scope.serviceId) ||
-    !boundedString(name, 63, patterns.aliasName)
+    !isNonEmptyUtf8String(name, 63, patterns.aliasName)
   ) {
     return {
       error: {
@@ -418,7 +400,7 @@ export async function withdrawServiceAlias(
   if (
     !patterns.isolationDomainId.test(scope.isolationDomainId) ||
     !patterns.serviceId.test(scope.serviceId) ||
-    !boundedString(expected.name, 63, patterns.aliasName) ||
+    !isNonEmptyUtf8String(expected.name, 63, patterns.aliasName) ||
     !decodeObservedAlias(expected, scope, expected.name) ||
     !patterns.idempotencyKey.test(idempotencyKey)
   ) {
@@ -493,7 +475,7 @@ export async function listServiceAliases(
   if (
     !patterns.isolationDomainId.test(scope.isolationDomainId) ||
     !patterns.serviceId.test(scope.serviceId) ||
-    (cursor !== undefined && !boundedString(cursor, 512, /^[A-Za-z0-9_-]+$/u))
+    (cursor !== undefined && !isNonEmptyUtf8String(cursor, 512, /^[A-Za-z0-9_-]+$/u))
   ) {
     return failure(
       "WORKBENCH_INVALID_ALIAS_LIST_REQUEST",
@@ -519,7 +501,7 @@ export async function listServiceAliases(
       !Array.isArray(data.items) ||
       data.items.length > 50 ||
       (data.nextCursor !== undefined &&
-        (!boundedString(data.nextCursor, 512, /^[A-Za-z0-9_-]+$/u) ||
+        (!isNonEmptyUtf8String(data.nextCursor, 512, /^[A-Za-z0-9_-]+$/u) ||
           data.nextCursor === cursor ||
           data.items.length === 0))
     )
@@ -527,7 +509,8 @@ export async function listServiceAliases(
     const items: ServiceAliasResource[] = [];
     const ids = new Set<string>();
     for (const value of data.items) {
-      if (!isRecord(value) || !boundedString(value.name, 63, patterns.aliasName)) return invalid();
+      if (!isRecord(value) || !isNonEmptyUtf8String(value.name, 63, patterns.aliasName))
+        return invalid();
       const alias = decodeObservedAlias(value, scope, value.name);
       const previous = items.at(-1);
       if (!alias || ids.has(alias.metadata.id) || (previous && previous.name >= alias.name))

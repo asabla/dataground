@@ -1,4 +1,5 @@
 import type { DataGroundClient } from "../contracts/client";
+import { isBoundedUtf8String, isRecord } from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import {
   compareTimestamps,
@@ -28,9 +29,6 @@ export type QuestionResult =
 const questionPath =
   "/v1/isolation-domains/{isolationDomainId}/invocations/{invocationId}/questions/{questionId}";
 const itemID = /^[a-z][a-z0-9_]{0,63}$/u;
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 function keys(value: Record<string, unknown>, allowed: string[]) {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
@@ -39,10 +37,8 @@ function id(value: unknown, prefix: string) {
 }
 function text(value: unknown, maximum: number, empty = false): value is string {
   return (
-    typeof value === "string" &&
-    value.isWellFormed() &&
+    isBoundedUtf8String(value, maximum) &&
     (empty || value.trim().length > 0) &&
-    new TextEncoder().encode(value).length <= maximum &&
     !Array.from(value).some(
       (character) => /\p{Cc}/u.test(character) && character !== "\n" && character !== "\t",
     )
@@ -69,7 +65,7 @@ export function validQuestionPrompts(value: unknown): value is QuestionPrompt[] 
   const seen = new Set<string>();
   for (const prompt of value) {
     if (
-      !record(prompt) ||
+      !isRecord(prompt) ||
       !keys(prompt, ["id", "title", "prompt", "options", "multiple", "allowFreeText"]) ||
       typeof prompt.id !== "string" ||
       !itemID.test(prompt.id) ||
@@ -91,7 +87,7 @@ export function validQuestionPrompts(value: unknown): value is QuestionPrompt[] 
     const labels = new Set<string>();
     for (const option of prompt.options) {
       if (
-        !record(option) ||
+        !isRecord(option) ||
         !keys(option, ["id", "label", "description"]) ||
         typeof option.id !== "string" ||
         !itemID.test(option.id) ||
@@ -120,7 +116,7 @@ export function validQuestionAnswers(
   const seen = new Set<string>();
   for (const answer of answers) {
     if (
-      !record(answer) ||
+      !isRecord(answer) ||
       !keys(answer, ["questionId", "optionIds", "text"]) ||
       typeof answer.questionId !== "string" ||
       seen.has(answer.questionId)
@@ -160,7 +156,7 @@ export function matchesQuestion(
   reference: InvocationQuestionReference,
 ): value is InvocationQuestion {
   if (
-    !record(value) ||
+    !isRecord(value) ||
     !keys(value, [
       "schemaVersion",
       "id",
@@ -249,7 +245,7 @@ function failure(
   return { ok: false, error: { code, message, retryable, status } };
 }
 function failed(error: unknown, status: number): QuestionResult {
-  const problem = record(error) && record(error.error) ? error.error : undefined;
+  const problem = isRecord(error) && isRecord(error.error) ? error.error : undefined;
   const messages: Record<number, string> = {
     400: "The answer was rejected. Refresh the question before retrying.",
     401: "Sign in again to access this question.",
@@ -390,7 +386,7 @@ function matchesQuestionSummary(
   reference: InvocationQuestionListReference,
 ): value is InvocationQuestionSummary {
   return (
-    record(value) &&
+    isRecord(value) &&
     keys(value, [
       "schemaVersion",
       "id",
@@ -476,7 +472,7 @@ export async function listInvocationQuestions(
       };
     }
     if (
-      !record(data) ||
+      !isRecord(data) ||
       !keys(data, ["items", "nextCursor"]) ||
       !Array.isArray(data.items) ||
       data.items.length > 50

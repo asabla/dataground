@@ -1,4 +1,10 @@
 import type { DataGroundClient } from "../contracts/client";
+import {
+  decodeErrorEnvelope,
+  isNonEmptyUtf8String,
+  isPositiveInteger,
+  isRecord,
+} from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 
@@ -55,29 +61,11 @@ export type AgentServiceListResult =
 const createPath = "/v1/isolation-domains/{isolationDomainId}/agent-services";
 const patterns = {
   cursor: /^[A-Za-z0-9_-]{1,512}$/u,
-  errorCode: /^[A-Z][A-Z0-9_]{2,63}$/u,
   idempotencyKey: /^[A-Za-z0-9._:-]{8,128}$/u,
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
   workspaceId: /^wsp_[0-9a-z]{20,32}$/u,
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function boundedString(value: unknown, maximum: number, pattern?: RegExp): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    new TextEncoder().encode(value).byteLength <= maximum &&
-    (pattern === undefined || pattern.test(value))
-  );
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 1;
-}
 
 function decodeService(
   value: unknown,
@@ -87,15 +75,15 @@ function decodeService(
   if (!isRecord(value) || !isRecord(value.metadata)) return undefined;
   const metadata = value.metadata;
   if (
-    !boundedString(metadata.id, 36, patterns.serviceId) ||
+    !isNonEmptyUtf8String(metadata.id, 36, patterns.serviceId) ||
     metadata.isolationDomainId !== isolationDomainId ||
     !isPositiveInteger(metadata.generation) ||
     !isPositiveInteger(metadata.version) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
     compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
-    !boundedString(metadata.createdBy, 128) ||
-    !boundedString(value.name, 128) ||
+    !isNonEmptyUtf8String(metadata.createdBy, 128) ||
+    !isNonEmptyUtf8String(value.name, 128) ||
     (value.workspaceId !== undefined &&
       (typeof value.workspaceId !== "string" || !patterns.workspaceId.test(value.workspaceId))) ||
     (expected !== undefined && value.name !== expected.name) ||
@@ -159,14 +147,8 @@ function failedResult(
   error: ErrorEnvelope | undefined,
   status: number,
 ): Extract<AgentServiceCreateResult, { ok: false }> {
-  const problem = error?.error;
-  if (
-    problem &&
-    boundedString(problem.code, 64, patterns.errorCode) &&
-    boundedString(problem.message, 512) &&
-    boundedString(problem.correlationId, 128) &&
-    typeof problem.retryable === "boolean"
-  ) {
+  const problem = decodeErrorEnvelope(error);
+  if (problem) {
     return {
       error: {
         code: problem.code,
