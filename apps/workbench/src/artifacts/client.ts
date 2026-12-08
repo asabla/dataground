@@ -1,4 +1,11 @@
 import type { DataGroundClient } from "../contracts/client";
+import {
+  decodeErrorEnvelope,
+  isNonEmptyUtf8String,
+  isNonnegativeInteger,
+  isPositiveInteger,
+  isRecord,
+} from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { isTimestamp } from "../contracts/timestamps";
 
@@ -56,30 +63,8 @@ const resourcePatterns = {
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
 };
 const digestPattern = /^sha256:[0-9a-f]{64}$/u;
-const errorCodePattern = /^[A-Z][A-Z0-9_]{2,63}$/u;
 const labelKeyPattern = /^[a-z][a-z0-9._/-]{0,62}$/u;
 const statePattern = /^[a-z][a-z0-9-]{0,63}$/u;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function boundedString(value: unknown, maximum: number, pattern?: RegExp): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= maximum &&
-    (pattern === undefined || pattern.test(value))
-  );
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 1;
-}
-
-function isNonnegativeInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
 
 function validReference(reference: InvocationArtifactReference): boolean {
   return (
@@ -114,7 +99,7 @@ function validProvenance(
     return false;
   }
   return [value.sourceRevision, value.requestCorrelationId].every(
-    (entry) => entry === undefined || boundedString(entry, 128),
+    (entry) => entry === undefined || isNonEmptyUtf8String(entry, 128),
   );
 }
 
@@ -134,15 +119,15 @@ function decodeArtifact(
     !isPositiveInteger(metadata.version) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
-    !boundedString(metadata.createdBy, 128) ||
+    !isNonEmptyUtf8String(metadata.createdBy, 128) ||
     !validLabels(metadata.labels) ||
     !validProvenance(metadata.provenance) ||
-    !boundedString(value.name, 255) ||
-    !boundedString(value.kind, 64, statePattern) ||
-    !boundedString(value.mediaType, 255) ||
+    !isNonEmptyUtf8String(value.name, 255) ||
+    !isNonEmptyUtf8String(value.kind, 64, statePattern) ||
+    !isNonEmptyUtf8String(value.mediaType, 255) ||
     !isNonnegativeInteger(value.sizeBytes) ||
-    !boundedString(value.digest, 71, digestPattern) ||
-    !boundedString(value.state, 64, statePattern) ||
+    !isNonEmptyUtf8String(value.digest, 71, digestPattern) ||
+    !isNonEmptyUtf8String(value.state, 64, statePattern) ||
     typeof value.sensitive !== "boolean"
   ) {
     return undefined;
@@ -182,14 +167,8 @@ function failedResult(
   error: ErrorEnvelope | undefined,
   status: number,
 ): { ok: false; error: ArtifactFailure } {
-  const problem = error?.error;
-  if (
-    problem &&
-    boundedString(problem.code, 64, errorCodePattern) &&
-    boundedString(problem.message, 512) &&
-    boundedString(problem.correlationId, 128) &&
-    typeof problem.retryable === "boolean"
-  ) {
+  const problem = decodeErrorEnvelope(error);
+  if (problem) {
     return {
       error: {
         code: problem.code,
@@ -380,11 +359,11 @@ export async function listScopeArtifacts(
       if (
         !isRecord(value) ||
         !isRecord(value.metadata) ||
-        !boundedString(value.metadata.id, 36, resourcePatterns.artifactId) ||
-        !boundedString(value.invocationId, 36, resourcePatterns.invocationId) ||
-        !boundedString(value.serviceId, 36, /^svc_[0-9a-z]{20,32}$/u) ||
-        !boundedString(value.revisionId, 36, /^rev_[0-9a-z]{20,32}$/u) ||
-        !boundedString(value.serviceName, 255)
+        !isNonEmptyUtf8String(value.metadata.id, 36, resourcePatterns.artifactId) ||
+        !isNonEmptyUtf8String(value.invocationId, 36, resourcePatterns.invocationId) ||
+        !isNonEmptyUtf8String(value.serviceId, 36, /^svc_[0-9a-z]{20,32}$/u) ||
+        !isNonEmptyUtf8String(value.revisionId, 36, /^rev_[0-9a-z]{20,32}$/u) ||
+        !isNonEmptyUtf8String(value.serviceName, 255)
       )
         return invalid();
       const artifact = decodeArtifact(value, {

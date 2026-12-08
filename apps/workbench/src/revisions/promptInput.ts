@@ -1,3 +1,4 @@
+import { isRecord } from "../contracts/decoders";
 export interface PromptInputDefinition {
   label: string;
   guidance: string;
@@ -24,10 +25,6 @@ export function createPromptInputSchema({ label, guidance }: PromptInputDefiniti
   );
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function onlyKeys(value: Record<string, unknown>, keys: readonly string[]) {
   return Object.keys(value).every((key) => keys.includes(key));
 }
@@ -43,20 +40,20 @@ export function readPromptInputSchema(value: string): PromptInputDefinition | un
     return undefined;
   }
   if (
-    !record(schema) ||
+    !isRecord(schema) ||
     !onlyKeys(schema, ["type", "additionalProperties", "properties", "required"]) ||
     schema.type !== "object" ||
     schema.additionalProperties !== false ||
     !Array.isArray(schema.required) ||
     schema.required.length !== 1 ||
     schema.required[0] !== "prompt" ||
-    !record(schema.properties) ||
+    !isRecord(schema.properties) ||
     !onlyKeys(schema.properties, ["prompt"])
   )
     return undefined;
   const prompt = schema.properties.prompt;
   if (
-    !record(prompt) ||
+    !isRecord(prompt) ||
     !onlyKeys(prompt, ["type", "minLength", "maxLength", "title", "description"]) ||
     prompt.type !== "string" ||
     prompt.minLength !== 1 ||

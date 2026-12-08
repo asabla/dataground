@@ -1,4 +1,5 @@
 import type { DataGroundClient } from "../contracts/client";
+import { decodeErrorEnvelope, isBoundedCodePointString, isRecord } from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import { scopeRunStates } from "../invocations/client";
@@ -21,17 +22,19 @@ const patterns = {
 };
 const scopePattern = /^iso_[0-9a-z]{20,32}$/u;
 const cursorPattern = /^[A-Za-z0-9_-]{1,512}$/u;
-const record = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown, max: number): v is string =>
-  typeof v === "string" && Array.from(v).length <= max && !v.includes("\0");
+  isBoundedCodePointString(v, max) && !v.includes("\0");
 const fold = (v: string) => v.replace(/[A-Z]/gu, (c) => c.toLowerCase());
 export function validSearchText(value: string) {
-  return value.length > 0 && Array.from(value).length <= 128 && !/[\p{Cc}\p{Cs}]/u.test(value);
+  return value.length > 0 && isBoundedCodePointString(value, 128) && !/[\p{Cc}\p{Cs}]/u.test(value);
 }
 
 export function decodeResourceSummary(value: unknown, scope: string): SearchResult | undefined {
-  if (!record(value) || !record(value.metadata) || !searchKinds.includes(value.kind as SearchKind))
+  if (
+    !isRecord(value) ||
+    !isRecord(value.metadata) ||
+    !searchKinds.includes(value.kind as SearchKind)
+  )
     return;
   const kind = value.kind as SearchKind,
     m = value.metadata;
@@ -129,28 +132,18 @@ export async function searchResources(
       },
     );
     if (!data) {
-      if (record(error) && record(error.error)) {
-        const p = error.error;
-        if (
-          text(p.code, 64) &&
-          /^[A-Z][A-Z0-9_]{2,63}$/u.test(p.code) &&
-          text(p.message, 512) &&
-          p.message.length > 0 &&
-          text(p.correlationId, 128) &&
-          p.correlationId.length > 0 &&
-          typeof p.retryable === "boolean"
-        )
-          return {
-            ok: false,
-            error: {
-              code: p.code,
-              message: p.message,
-              retryable: p.retryable,
-              correlationId: p.correlationId,
-              status: response.status,
-            },
-          };
-      }
+      const p = decodeErrorEnvelope(error);
+      if (p)
+        return {
+          ok: false,
+          error: {
+            code: p.code,
+            message: p.message,
+            retryable: p.retryable,
+            correlationId: p.correlationId,
+            status: response.status,
+          },
+        };
       return failure("WORKBENCH_INVALID_RESPONSE", "The search response could not be verified.");
     }
     const value: unknown = data;
@@ -161,7 +154,7 @@ export async function searchResources(
       );
     if (
       response.status !== 200 ||
-      !record(value) ||
+      !isRecord(value) ||
       !Array.isArray(value.items) ||
       value.items.length > 50
     )

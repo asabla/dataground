@@ -1,4 +1,5 @@
 import type { DataGroundClient } from "../contracts/client";
+import { decodeErrorEnvelope, isRecord } from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { isTimestamp } from "../contracts/timestamps";
 
@@ -37,10 +38,6 @@ const MAX_EVENT_IDENTITY_LENGTH = 128;
 
 function failure(code: string, message: string, retryable = false): EventReplayResult {
   return { error: { code, message, retryable }, ok: false };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function matchesRequiredString(value: unknown, pattern?: RegExp): value is string {
@@ -197,7 +194,7 @@ export function parseInvocationEventStream(
 }
 
 function failedResult(error: ErrorEnvelope | undefined, status: number): EventReplayResult {
-  const problem = error?.error;
+  const problem = decodeErrorEnvelope(error);
   if (problem) {
     return {
       error: {

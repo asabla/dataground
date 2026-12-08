@@ -1,4 +1,12 @@
 import type { DataGroundClient } from "../contracts/client";
+import {
+  decodeErrorEnvelope,
+  decodeSafeError,
+  isNonEmptyUtf8String,
+  isNonnegativeInteger,
+  isPositiveInteger,
+  isRecord,
+} from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { isTimestamp } from "../contracts/timestamps";
 
@@ -108,7 +116,6 @@ const patterns = {
   cursor: /^[A-Za-z0-9_-]{1,512}$/u,
   alias: /^[a-z](?:[a-z0-9-]*[a-z0-9])?$/u,
   artifactId: /^art_[0-9a-z]{20,32}$/u,
-  errorCode: /^[A-Z][A-Z0-9_]{2,63}$/u,
   idempotencyKey: /^[A-Za-z0-9._:-]{8,128}$/u,
   invocationId: /^inv_[0-9a-z]{20,32}$/u,
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
@@ -117,27 +124,6 @@ const patterns = {
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
   state: /^[a-z][a-z0-9-]{0,63}$/u,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function boundedString(value: unknown, maximum: number, pattern?: RegExp): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= maximum &&
-    (pattern === undefined || pattern.test(value))
-  );
-}
-
-function isNonnegativeInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 1;
-}
 
 function decodeMetadata(
   value: unknown,
@@ -152,7 +138,7 @@ function decodeMetadata(
     !isPositiveInteger(value.version) ||
     !isTimestamp(value.createdAt) ||
     !isTimestamp(value.updatedAt) ||
-    !boundedString(value.createdBy, 128)
+    !isNonEmptyUtf8String(value.createdBy, 128)
   ) {
     return undefined;
   }
@@ -164,24 +150,6 @@ function decodeMetadata(
     isolationDomainId: value.isolationDomainId,
     updatedAt: value.updatedAt,
     version: value.version,
-  };
-}
-
-function decodeSafeError(value: unknown): SafeError | undefined {
-  if (
-    !isRecord(value) ||
-    !boundedString(value.code, 64, patterns.errorCode) ||
-    !boundedString(value.message, 512) ||
-    !boundedString(value.correlationId, 128) ||
-    typeof value.retryable !== "boolean"
-  ) {
-    return undefined;
-  }
-  return {
-    code: value.code,
-    correlationId: value.correlationId,
-    message: value.message,
-    retryable: value.retryable,
   };
 }
 
@@ -218,18 +186,18 @@ function decodeInvocation(
   const error = value.error === undefined ? undefined : decodeSafeError(value.error);
   if (
     metadata === undefined ||
-    !boundedString(value.serviceId, 36, patterns.serviceId) ||
-    !boundedString(value.revisionId, 36, patterns.revisionId) ||
-    !boundedString(value.alias, 63, patterns.alias) ||
-    !boundedString(value.state, 64, patterns.state) ||
+    !isNonEmptyUtf8String(value.serviceId, 36, patterns.serviceId) ||
+    !isNonEmptyUtf8String(value.revisionId, 36, patterns.revisionId) ||
+    !isNonEmptyUtf8String(value.alias, 63, patterns.alias) ||
+    !isNonEmptyUtf8String(value.state, 64, patterns.state) ||
     !isRecord(value.input) ||
     (value.result !== undefined && !isRecord(value.result)) ||
     (value.usage !== undefined && usage === undefined) ||
     (value.error !== undefined && error === undefined) ||
-    !boundedString(value.correlationId, 128) ||
-    !boundedString(value.operationId, 35, patterns.operationId) ||
+    !isNonEmptyUtf8String(value.correlationId, 128) ||
+    !isNonEmptyUtf8String(value.operationId, 35, patterns.operationId) ||
     artifactIds === undefined ||
-    !artifactIds.every((id): id is string => boundedString(id, 36, patterns.artifactId)) ||
+    !artifactIds.every((id): id is string => isNonEmptyUtf8String(id, 36, patterns.artifactId)) ||
     new Set(artifactIds).size !== artifactIds.length ||
     (value.completedAt !== undefined && !isTimestamp(value.completedAt))
   ) {
@@ -265,17 +233,17 @@ function decodeOperation(
   const error = value.error === undefined ? undefined : decodeSafeError(value.error);
   if (
     metadata === undefined ||
-    !boundedString(value.kind, 64) ||
-    !boundedString(value.command, 64) ||
-    !boundedString(value.desiredState, 64, patterns.state) ||
-    !boundedString(value.observedState, 64, patterns.state) ||
+    !isNonEmptyUtf8String(value.kind, 64) ||
+    !isNonEmptyUtf8String(value.command, 64) ||
+    !isNonEmptyUtf8String(value.desiredState, 64, patterns.state) ||
+    !isNonEmptyUtf8String(value.observedState, 64, patterns.state) ||
     !isPositiveInteger(value.stateMachineVersion) ||
     !isNonnegativeInteger(value.attempt) ||
     value.correlationId !== invocation.correlationId ||
     (value.dueAt !== undefined && !isTimestamp(value.dueAt)) ||
     (value.deadlineAt !== undefined && !isTimestamp(value.deadlineAt)) ||
     (value.errorClassification !== undefined &&
-      !boundedString(value.errorClassification, 64, patterns.state)) ||
+      !isNonEmptyUtf8String(value.errorClassification, 64, patterns.state)) ||
     (value.error !== undefined && error === undefined)
   ) {
     return undefined;
@@ -312,14 +280,8 @@ function failedResult(
   status: number,
   fallbackMessage: string,
 ): Extract<InvocationStatusResult, { ok: false }> {
-  const problem = error?.error;
-  if (
-    problem &&
-    boundedString(problem.code, 64, patterns.errorCode) &&
-    boundedString(problem.message, 512) &&
-    boundedString(problem.correlationId, 128) &&
-    typeof problem.retryable === "boolean"
-  ) {
+  const problem = decodeErrorEnvelope(error);
+  if (problem) {
     return {
       error: {
         code: problem.code,
@@ -363,18 +325,18 @@ function decodeInvocationSummary(
   if (
     !isRecord(value) ||
     !isRecord(value.metadata) ||
-    !boundedString(value.metadata.id, 36, patterns.invocationId)
+    !isNonEmptyUtf8String(value.metadata.id, 36, patterns.invocationId)
   )
     return undefined;
   const metadata = decodeMetadata(value.metadata, value.metadata.id, target.isolationDomainId);
   if (
     !metadata ||
     value.serviceId !== target.serviceId ||
-    !boundedString(value.revisionId, 36, patterns.revisionId) ||
-    !boundedString(value.alias, 63, patterns.alias) ||
-    !boundedString(value.state, 64, patterns.state) ||
-    !boundedString(value.correlationId, 128) ||
-    !boundedString(value.operationId, 35, patterns.operationId) ||
+    !isNonEmptyUtf8String(value.revisionId, 36, patterns.revisionId) ||
+    !isNonEmptyUtf8String(value.alias, 63, patterns.alias) ||
+    !isNonEmptyUtf8String(value.state, 64, patterns.state) ||
+    !isNonEmptyUtf8String(value.correlationId, 128) ||
+    !isNonEmptyUtf8String(value.operationId, 35, patterns.operationId) ||
     (value.completedAt !== undefined && !isTimestamp(value.completedAt))
   )
     return undefined;
@@ -428,7 +390,7 @@ export async function listInvocations(
       !Array.isArray(value.items) ||
       value.items.length > 50 ||
       (value.nextCursor !== undefined &&
-        (!boundedString(value.nextCursor, 512, patterns.cursor) ||
+        (!isNonEmptyUtf8String(value.nextCursor, 512, patterns.cursor) ||
           value.nextCursor === cursor ||
           value.items.length === 0))
     )
@@ -512,7 +474,7 @@ export async function listScopeInvocations(
       !Array.isArray(page.items) ||
       page.items.length > 50 ||
       (page.nextCursor !== undefined &&
-        (!boundedString(page.nextCursor, 512, patterns.cursor) ||
+        (!isNonEmptyUtf8String(page.nextCursor, 512, patterns.cursor) ||
           page.nextCursor === cursor ||
           page.items.length === 0))
     )
@@ -522,8 +484,8 @@ export async function listScopeInvocations(
     for (const item of page.items) {
       if (
         !isRecord(item) ||
-        !boundedString(item.serviceId, 36, patterns.serviceId) ||
-        !boundedString(item.serviceName, 255)
+        !isNonEmptyUtf8String(item.serviceId, 36, patterns.serviceId) ||
+        !isNonEmptyUtf8String(item.serviceName, 255)
       )
         return invalid();
       const summary = decodeInvocationSummary(item, {

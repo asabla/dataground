@@ -1,4 +1,10 @@
 import type { DataGroundClient } from "../contracts/client";
+import {
+  decodeErrorEnvelope,
+  isNonEmptyUtf8String,
+  isPositiveInteger,
+  isRecord,
+} from "../contracts/decoders";
 import type { components } from "../contracts/openapi.gen";
 import { compareTimestamps, isTimestamp } from "../contracts/timestamps";
 import {
@@ -30,29 +36,11 @@ export type ServiceRevisionPublishResult =
 const publishPath =
   "/v1/isolation-domains/{isolationDomainId}/service-revisions/{revisionId}/actions/publish";
 const patterns = {
-  errorCode: /^[A-Z][A-Z0-9_]{2,63}$/u,
   idempotencyKey: /^[A-Za-z0-9._:-]{8,128}$/u,
   isolationDomainId: /^iso_[0-9a-z]{20,32}$/u,
   revisionId: /^rev_[0-9a-z]{20,32}$/u,
   serviceId: /^svc_[0-9a-z]{20,32}$/u,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function boundedString(value: unknown, maximum: number, pattern?: RegExp): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    new TextEncoder().encode(value).byteLength <= maximum &&
-    (pattern === undefined || pattern.test(value))
-  );
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 1;
-}
 
 function canonicalJSON(value: unknown): string | undefined {
   const visit = (candidate: unknown): unknown => {
@@ -112,15 +100,15 @@ export function isPublishableServiceRevision(revision: ServiceRevisionResource):
     isTimestamp(metadata.createdAt) &&
     isTimestamp(metadata.updatedAt) &&
     compareTimestamps(metadata.updatedAt, metadata.createdAt) >= 0 &&
-    boundedString(metadata.createdBy, 128) &&
+    isNonEmptyUtf8String(metadata.createdBy, 128) &&
     revision.state === "draft" &&
-    boundedString(revision.runtimeProfile, 128) &&
+    isNonEmptyUtf8String(revision.runtimeProfile, 128) &&
     revision.runtimeProfile === revision.runtimeProfile.trim() &&
     !revision.runtimeProfile.includes("\0") &&
     Array.isArray(revision.requiredCapabilities) &&
     revision.requiredCapabilities.every(
       (capability) =>
-        boundedString(capability, 128) &&
+        isNonEmptyUtf8String(capability, 128) &&
         capability === capability.trim() &&
         !capability.includes("\0"),
     ) &&
@@ -206,14 +194,8 @@ function failedResult(
   error: ErrorEnvelope | undefined,
   status: number,
 ): Extract<ServiceRevisionPublishResult, { ok: false }> {
-  const problem = error?.error;
-  if (
-    problem &&
-    boundedString(problem.code, 64, patterns.errorCode) &&
-    boundedString(problem.message, 512) &&
-    boundedString(problem.correlationId, 128) &&
-    typeof problem.retryable === "boolean"
-  ) {
+  const problem = decodeErrorEnvelope(error);
+  if (problem) {
     return {
       error: {
         code: problem.code,
@@ -326,7 +308,7 @@ function decodePublicationOperation(
     "cancelled",
   ];
   if (
-    !boundedString(metadata.id, 35, /^op_[0-9a-z]{20,32}$/u) ||
+    !isNonEmptyUtf8String(metadata.id, 35, /^op_[0-9a-z]{20,32}$/u) ||
     metadata.isolationDomainId !== draft.metadata.isolationDomainId ||
     value.kind !== "service-publication" ||
     typeof value.command !== "string" ||
@@ -337,11 +319,11 @@ function decodePublicationOperation(
     (value.attempt as number) < 0 ||
     !isPositiveInteger(metadata.version) ||
     !isPositiveInteger(metadata.generation) ||
-    !boundedString(metadata.createdBy, 128) ||
+    !isNonEmptyUtf8String(metadata.createdBy, 128) ||
     !isTimestamp(metadata.createdAt) ||
     !isTimestamp(metadata.updatedAt) ||
     compareTimestamps(metadata.updatedAt, metadata.createdAt) < 0 ||
-    !boundedString(value.correlationId, 128) ||
+    !isNonEmptyUtf8String(value.correlationId, 128) ||
     typeof value.observedState !== "string" ||
     !states.includes(value.observedState) ||
     (value.resourceId !== undefined && value.resourceId !== draft.metadata.id) ||
