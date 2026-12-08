@@ -24,7 +24,7 @@ export function ArtifactDiscoveryWorkflow({
 }: {
   client: DataGroundClient;
   reference: InvocationArtifactListReference;
-  onInspectArtifact?: (reference: InvocationArtifactReference) => void;
+  onInspectArtifact?: ((reference: InvocationArtifactReference) => void) | undefined;
 }) {
   const { isolationDomainId, invocationId } = reference;
   const titleId = useId();

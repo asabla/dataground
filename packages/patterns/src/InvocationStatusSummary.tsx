@@ -15,7 +15,7 @@ interface InvocationStatusSummaryProps extends InvocationStatusProps {
   actions: ReactNode;
   confirmation: ReactNode;
   cancellable: boolean;
-  canRecoverCancellation?: boolean;
+  canRecoverCancellation?: boolean | undefined;
 }
 export function InvocationStatusSummary({
   titleId,

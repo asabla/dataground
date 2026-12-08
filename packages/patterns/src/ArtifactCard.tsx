@@ -41,11 +41,11 @@ export interface ArtifactCardError {
 }
 
 export interface ArtifactCardProps {
-  compact?: boolean;
-  artifact?: ArtifactResource;
-  error?: ArtifactCardError;
-  isLoading?: boolean;
-  onRefresh?: () => void;
+  compact?: boolean | undefined;
+  artifact?: ArtifactResource | undefined;
+  error?: ArtifactCardError | undefined;
+  isLoading?: boolean | undefined;
+  onRefresh?: (() => void) | undefined;
   reference: ArtifactReference;
 }
 

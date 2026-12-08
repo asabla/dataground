@@ -17,7 +17,11 @@ export async function readWorkspaceRetention(
   try {
     const { data, response } = await client.GET(
       "/v1/isolation-domains/{isolationDomainId}/invocations/{invocationId}/workspace-retention",
-      { params: { path: reference }, signal, cache: "no-store" },
+      {
+        params: { path: reference },
+        ...(signal === undefined ? {} : { signal }),
+        cache: "no-store",
+      },
     );
     if (response.status === 404) return { kind: "missing" };
     if (response.status === 403)

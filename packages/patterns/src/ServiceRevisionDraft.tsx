@@ -20,17 +20,17 @@ export interface ServiceRevisionDraftError {
 }
 
 export interface ServiceRevisionDraftProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   canCreateRevision: boolean;
-  created?: CreatedServiceRevision;
-  disabledReason?: string;
-  error?: ServiceRevisionDraftError;
+  created?: CreatedServiceRevision | undefined;
+  disabledReason?: string | undefined;
+  error?: ServiceRevisionDraftError | undefined;
   inputSchema: string;
   inputSchemaEditor?: ReactNode;
   isolationDomainId: string;
-  isSubmitting?: boolean;
+  isSubmitting?: boolean | undefined;
   onInputSchemaChange?: (value: string) => void;
-  onOpenRevision?: () => void;
+  onOpenRevision?: (() => void) | undefined;
   onOutputSchemaChange?: (value: string) => void;
   onRequiredCapabilitiesChange?: (value: string) => void;
   onRuntimeProfileChange?: (value: string) => void;

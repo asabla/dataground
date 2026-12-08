@@ -15,24 +15,24 @@ export interface ServiceRevisionPublishError {
 }
 
 export interface ServiceRevisionPublishProps {
-  compact?: boolean;
-  active?: boolean;
+  compact?: boolean | undefined;
+  active?: boolean | undefined;
   canPublish: boolean;
   confirmationVisible?: boolean;
   contractReview?: ReactNode;
   createdAt: string;
   createdBy: string;
-  disabledReason?: string;
-  error?: ServiceRevisionPublishError;
+  disabledReason?: string | undefined;
+  error?: ServiceRevisionPublishError | undefined;
   hasInputSchema: boolean;
   hasOutputSchema: boolean;
   isolationDomainId: string;
-  isSubmitting?: boolean;
-  onAssignAlias?: () => void;
-  onConfirm?: () => void;
+  isSubmitting?: boolean | undefined;
+  onAssignAlias?: (() => void) | undefined;
+  onConfirm?: (() => void) | undefined;
   onDismissConfirmation?: () => void;
   onRequestConfirmation?: () => void;
-  published?: PublishedServiceRevision;
+  published?: PublishedServiceRevision | undefined;
   recoveryPending?: boolean;
   requiredCapabilities: readonly string[];
   revisionId: string;

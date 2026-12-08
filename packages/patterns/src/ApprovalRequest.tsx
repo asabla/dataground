@@ -29,16 +29,16 @@ export interface ApprovalRequestError {
 }
 
 export interface ApprovalRequestProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   approval: ApprovalResource;
   canResolve: boolean;
-  disabledReason?: string;
-  error?: ApprovalRequestError;
-  errorHeading?: string;
-  isSubmitting?: boolean;
+  disabledReason?: string | undefined;
+  error?: ApprovalRequestError | undefined;
+  errorHeading?: string | undefined;
+  isSubmitting?: boolean | undefined;
   onDecision?: (decision: ApprovalDecision) => void;
-  onRefresh?: () => void;
-  recoveryDecision?: ApprovalDecision;
+  onRefresh?: (() => void) | undefined;
+  recoveryDecision?: ApprovalDecision | undefined;
 }
 
 interface StatePresentation {

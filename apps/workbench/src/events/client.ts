@@ -119,7 +119,11 @@ function decodeFrame(block: string): ServerSentFrame {
       id = value;
     }
   }
-  return { data: data.join("\n"), event, id };
+  return {
+    data: data.join("\n"),
+    ...(event === undefined ? {} : { event }),
+    ...(id === undefined ? {} : { id }),
+  };
 }
 
 export function parseInvocationEventStream(

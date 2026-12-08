@@ -16,7 +16,7 @@ export interface ServiceRouteDiscoveryProps {
   scope: ServiceAliasReadScope;
   canWithdraw?: boolean;
   onWithdraw: (alias: ServiceAliasResource) => void;
-  onSelect?: (alias: ServiceAliasResource) => void;
+  onSelect?: ((alias: ServiceAliasResource) => void) | undefined;
 }
 
 export function ServiceRouteDiscovery({

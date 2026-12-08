@@ -6,7 +6,7 @@ import { type ServiceSort, selectDirectoryServices } from "./directory";
 interface ServiceDirectoryProps {
   services: AgentServiceResource[];
   loading: boolean;
-  error?: AgentServiceFailure;
+  error?: AgentServiceFailure | undefined;
   hasMore: boolean;
   query: string;
   appliedQuery: string;

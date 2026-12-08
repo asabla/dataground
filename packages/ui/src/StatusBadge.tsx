@@ -4,7 +4,7 @@ export type StatusTone = "neutral" | "active" | "waiting" | "success" | "warning
 
 export interface StatusBadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, "children"> {
   children: ReactNode;
-  tone?: StatusTone;
+  tone?: StatusTone | undefined;
 }
 
 export function StatusBadge({ children, className, tone = "neutral", ...props }: StatusBadgeProps) {

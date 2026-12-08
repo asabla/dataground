@@ -16,27 +16,27 @@ interface ServiceCreationAttempt {
 
 interface ServiceCreateState {
   client: DataGroundClient;
-  created?: AgentServiceResource;
+  created?: AgentServiceResource | undefined;
   description: string;
-  error?: AgentServiceFailure;
+  error?: AgentServiceFailure | undefined;
   name: string;
-  recoveryAttempt?: ServiceCreationAttempt;
+  recoveryAttempt?: ServiceCreationAttempt | undefined;
   scopeKey: string;
   submitting: boolean;
-  validationErrors: { description?: string; name?: string };
+  validationErrors: { description?: string | undefined; name?: string | undefined };
 }
 
 export interface AgentServiceCreateWorkflowProps {
-  workspaceId?: string;
-  compact?: boolean;
+  workspaceId?: string | undefined;
+  compact?: boolean | undefined;
   canCreate: boolean;
   client: DataGroundClient;
   createIdempotencyKey?: () => string;
-  disabledReason?: string;
+  disabledReason?: string | undefined;
   initialDescription?: string;
   initialName?: string;
   isolationDomainId: string;
-  onOpenService?: (service: AgentServiceResource) => void;
+  onOpenService?: ((service: AgentServiceResource) => void) | undefined;
   onServiceCreated?: (service: AgentServiceResource) => void;
 }
 

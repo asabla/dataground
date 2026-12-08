@@ -28,26 +28,26 @@ export interface ServiceRevisionDraftValidation {
 }
 
 interface RevisionDraftState extends ServiceRevisionDraftValues {
-  created?: ServiceRevisionResource;
-  error?: ServiceRevisionFailure;
-  recoveryAttempt?: RevisionDraftAttempt;
+  created?: ServiceRevisionResource | undefined;
+  error?: ServiceRevisionFailure | undefined;
+  recoveryAttempt?: RevisionDraftAttempt | undefined;
   scopeKey: string;
   submitting: boolean;
   validationErrors: Partial<Record<keyof ServiceRevisionDraftValues, string>>;
 }
 
 export interface ServiceRevisionDraftWorkflowProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   canCreateRevision: boolean;
   client: DataGroundClient;
   createIdempotencyKey?: () => string;
-  disabledReason?: string;
-  initialInputSchema?: string;
-  initialOutputSchema?: string;
-  initialRequiredCapabilities?: string;
-  initialRuntimeProfile?: string;
+  disabledReason?: string | undefined;
+  initialInputSchema?: string | undefined;
+  initialOutputSchema?: string | undefined;
+  initialRequiredCapabilities?: string | undefined;
+  initialRuntimeProfile?: string | undefined;
   isolationDomainId: string;
-  onOpenRevision?: (revision: ServiceRevisionResource) => void;
+  onOpenRevision?: ((revision: ServiceRevisionResource) => void) | undefined;
   onRevisionCreated?: (revision: ServiceRevisionResource) => void;
   serviceId: string;
 }

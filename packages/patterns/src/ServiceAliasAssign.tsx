@@ -20,26 +20,26 @@ export interface ServiceAliasAssignError {
 }
 
 export interface ServiceAliasAssignProps {
-  compact?: boolean;
-  active?: boolean;
+  compact?: boolean | undefined;
+  active?: boolean | undefined;
   autoFocusAlias?: boolean;
   aliasName: string;
-  aliasValidationError?: string;
-  assigned?: AssignedServiceAlias;
-  blockedReason?: string;
+  aliasValidationError?: string | undefined;
+  assigned?: AssignedServiceAlias | undefined;
+  blockedReason?: string | undefined;
   canAssign: boolean;
   confirmationVisible?: boolean;
-  currentAliasId?: string;
-  currentRevisionId?: string;
-  currentVersion?: number;
-  disabledReason?: string;
-  error?: ServiceAliasAssignError;
+  currentAliasId?: string | undefined;
+  currentRevisionId?: string | undefined;
+  currentVersion?: number | undefined;
+  disabledReason?: string | undefined;
+  error?: ServiceAliasAssignError | undefined;
   isolationDomainId: string;
-  isSubmitting?: boolean;
+  isSubmitting?: boolean | undefined;
   onAliasNameChange?: (value: string) => void;
-  onComposeInvocation?: () => void;
-  onCreateAnotherRoute?: () => void;
-  onConfirm?: () => void;
+  onComposeInvocation?: (() => void) | undefined;
+  onCreateAnotherRoute?: (() => void) | undefined;
+  onConfirm?: (() => void) | undefined;
   onDismissConfirmation?: () => void;
   onRequestConfirmation?: () => void;
   recoveryPending?: boolean;

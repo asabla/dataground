@@ -16,8 +16,8 @@ interface DiscoveryState {
   loading: boolean;
   items: InvocationQuestionSummary[];
   seenCursors: string[];
-  nextCursor?: string;
-  error?: QuestionFailure;
+  nextCursor?: string | undefined;
+  error?: QuestionFailure | undefined;
 }
 
 export function QuestionDiscoveryWorkflow({

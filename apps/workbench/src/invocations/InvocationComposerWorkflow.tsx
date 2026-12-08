@@ -23,10 +23,10 @@ interface InvocationAttempt {
 }
 
 interface ComposerWorkflowState {
-  accepted?: InvocationStatusResource;
+  accepted?: InvocationStatusResource | undefined;
   alias: string;
-  error?: InvocationFailure;
-  recoveryAttempt?: InvocationAttempt;
+  error?: InvocationFailure | undefined;
+  recoveryAttempt?: InvocationAttempt | undefined;
   submitting: boolean;
   targetKey: string;
   validationErrors: Record<string, string>;
@@ -34,14 +34,14 @@ interface ComposerWorkflowState {
 }
 
 export interface InvocationComposerWorkflowProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   canInvoke: boolean;
   client: DataGroundClient;
   createIdempotencyKey?: () => string;
-  disabledReason?: string;
+  disabledReason?: string | undefined;
   initialAlias?: string;
   inputSchema: unknown;
-  onInvocationCreated?: (reference: InvocationReference) => void;
+  onInvocationCreated?: ((reference: InvocationReference) => void) | undefined;
   onOpenInvocation?: (reference: InvocationReference) => void;
   target: AgentServiceInvocationTarget;
 }

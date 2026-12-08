@@ -17,8 +17,8 @@ export function createDataGroundClient(
 ) {
   const client = createClient<paths>({
     baseUrl,
-    fetch,
-    headers: bearerToken === undefined ? undefined : { Authorization: `Bearer ${bearerToken}` },
+    ...(fetch === undefined ? {} : { fetch }),
+    ...(bearerToken === undefined ? {} : { headers: { Authorization: `Bearer ${bearerToken}` } }),
   });
   // Return raw responses where the caller must bound the body before parsing.
   function rawRead(path: string, signal: AbortSignal, headers = new Headers()): Promise<Response> {

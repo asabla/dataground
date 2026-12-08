@@ -2,14 +2,14 @@ import { Button } from "@dataground/ui";
 import { useId } from "react";
 
 export interface ArtifactContentProps {
-  download?: { url: string; filename: string };
-  error?: { message: string; correlationId?: string };
-  isLoading?: boolean;
-  onRead?: () => void;
-  onHide?: () => void;
-  previewMessage?: string;
-  text?: string;
-  unavailableMessage?: string;
+  download?: { url: string; filename: string } | undefined;
+  error?: { message: string; correlationId?: string } | undefined;
+  isLoading?: boolean | undefined;
+  onRead?: (() => void) | undefined;
+  onHide?: (() => void) | undefined;
+  previewMessage?: string | undefined;
+  text?: string | undefined;
+  unavailableMessage?: string | undefined;
 }
 
 export function ArtifactContent({

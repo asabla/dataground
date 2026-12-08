@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
-import { describe, it } from "vitest";
-import type { DataGroundClient } from "../contracts/client";
-import { createServiceRevision, listServiceRevisions, readServiceRevision } from "./client";
+import { describe, expectTypeOf, it } from "vitest";
+import { createDataGroundClient, type DataGroundClient } from "../contracts/client";
+import {
+  createServiceRevision,
+  listServiceRevisions,
+  readServiceRevision,
+  type ServiceRevisionCreateRequest,
+} from "./client";
 
 const isolationDomainId = "iso_00000000000000000001";
 const serviceId = "svc_00000000000000000001";
@@ -84,6 +89,44 @@ describe("service revision client", () => {
       assert.equal("futureResponseField" in result.revision, false);
       assert.equal("labels" in result.revision.metadata, false);
       assert.deepEqual(result.revision.inputSchema, request.inputSchema);
+    }
+  });
+
+  it("distinguishes absent schemas from empty objects and explicit undefined", async () => {
+    const base = { requiredCapabilities: [], runtimeProfile: "reference/v1" };
+    expectTypeOf<typeof base>().toExtend<ServiceRevisionCreateRequest>();
+    expectTypeOf<
+      typeof base & { inputSchema: undefined }
+    >().not.toExtend<ServiceRevisionCreateRequest>();
+    expectTypeOf<
+      typeof base & { inputSchema: null }
+    >().not.toExtend<ServiceRevisionCreateRequest>();
+    const { inputSchema: _input, outputSchema: _output, ...withoutSchemas } = revision;
+    const definitions = [base, { ...base, inputSchema: {} }];
+    for (const definition of definitions) {
+      let body: unknown;
+      const client = createDataGroundClient("https://api.invalid", {
+        fetch: async (input) => {
+          body = await new Request(input).json();
+          return Response.json({ ...withoutSchemas, ...definition }, { status: 201 });
+        },
+      });
+      const result = await createServiceRevision(
+        client,
+        isolationDomainId,
+        serviceId,
+        definition,
+        "revision:create0001",
+      );
+      assert.equal(result.ok, true);
+      assert.deepEqual(body, definition);
+      if (result.ok) {
+        assert.equal(
+          Object.hasOwn(result.revision, "inputSchema"),
+          Object.hasOwn(definition, "inputSchema"),
+        );
+        assert.equal(Object.hasOwn(result.revision, "outputSchema"), false);
+      }
     }
   });
 

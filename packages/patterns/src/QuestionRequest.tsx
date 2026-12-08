@@ -17,7 +17,7 @@ export interface QuestionDraft {
   useFreeText: boolean;
 }
 export interface QuestionRequestProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   question: {
     id: string;
     invocationId: string;
@@ -33,8 +33,8 @@ export interface QuestionRequestProps {
   expired: boolean;
   frozen?: boolean;
   busy?: boolean;
-  disabledReason?: string;
-  error?: { message: string; correlationId?: string };
+  disabledReason?: string | undefined;
+  error?: { message: string; correlationId?: string } | undefined;
   onDraft: (id: string, draft: QuestionDraft) => void;
   onSubmit: () => void;
   onRefresh: () => void;

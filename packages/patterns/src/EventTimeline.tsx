@@ -44,17 +44,17 @@ export interface TimelineError {
 export type TimelineConnectionState = "current" | "degraded" | "loading";
 
 export interface EventTimelineProps {
-  compact?: boolean;
-  onInspectEvent?: (event: TimelineEvent) => void;
+  compact?: boolean | undefined;
+  onInspectEvent?: ((event: TimelineEvent) => void) | undefined;
   connectionState: TimelineConnectionState;
-  error?: TimelineError;
+  error?: TimelineError | undefined;
   events: readonly TimelineEvent[];
   hiddenEventCount?: number;
-  hasMore?: boolean;
+  hasMore?: boolean | undefined;
   isReplaying?: boolean;
-  onInspectQuestion?: (reference: TimelineQuestionReference) => void;
-  onInspectApproval?: (reference: TimelineApprovalReference) => void;
-  onInspectArtifact?: (reference: TimelineArtifactReference) => void;
+  onInspectQuestion?: ((reference: TimelineQuestionReference) => void) | undefined;
+  onInspectApproval?: ((reference: TimelineApprovalReference) => void) | undefined;
+  onInspectArtifact?: ((reference: TimelineArtifactReference) => void) | undefined;
   onReplay?: () => void;
   reference: TimelineReference;
 }

@@ -18,21 +18,21 @@ export interface AgentServiceCreateError {
 }
 
 export interface AgentServiceCreateProps {
-  compact?: boolean;
+  compact?: boolean | undefined;
   canCreate: boolean;
-  created?: CreatedAgentService;
+  created?: CreatedAgentService | undefined;
   description: string;
-  disabledReason?: string;
-  error?: AgentServiceCreateError;
+  disabledReason?: string | undefined;
+  error?: AgentServiceCreateError | undefined;
   isolationDomainId: string;
-  isSubmitting?: boolean;
+  isSubmitting?: boolean | undefined;
   name: string;
   onDescriptionChange?: (value: string) => void;
   onNameChange?: (value: string) => void;
-  onOpenService?: () => void;
+  onOpenService?: (() => void) | undefined;
   onSubmit?: () => void;
   recoveryPending?: boolean;
-  validationErrors?: Readonly<{ description?: string; name?: string }>;
+  validationErrors?: Readonly<{ description?: string | undefined; name?: string | undefined }>;
 }
 
 function displayText(value: string, maximum = 255): string {

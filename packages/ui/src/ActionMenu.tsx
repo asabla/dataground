@@ -12,7 +12,7 @@ export interface ActionMenuProps {
   label: string;
   triggerLabel?: string;
   items: readonly ActionMenuItem[];
-  isDisabled?: boolean;
+  isDisabled?: boolean | undefined;
   onAction: (id: string) => void;
 }
 
@@ -44,7 +44,11 @@ export function ActionMenu({
               {(item) => (
                 <MenuItem
                   id={item.id}
-                  isDisabled={isDisabled || item.isDisabled}
+                  {...(isDisabled
+                    ? { isDisabled: true }
+                    : item.isDisabled === undefined
+                      ? {}
+                      : { isDisabled: item.isDisabled })}
                   className="dg-action-menu__item"
                 >
                   {item.label}

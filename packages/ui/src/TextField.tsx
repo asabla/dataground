@@ -10,16 +10,17 @@ import {
 export interface TextFieldProps
   extends Omit<
     AriaTextFieldProps,
-    "children" | "className" | "defaultValue" | "onChange" | "value"
+    "children" | "className" | "defaultValue" | "onChange" | "value" | "inputMode"
   > {
-  description?: string;
-  errorMessage?: string;
+  inputMode?: AriaTextFieldProps["inputMode"] | undefined;
+  description?: string | undefined;
+  errorMessage?: string | undefined;
   isMultiline?: boolean;
   label: string;
   maxLength?: number;
   minLength?: number;
   name?: string;
-  onChange?: (value: string) => void;
+  onChange?: ((value: string) => void) | undefined;
   value: string;
 }
 
@@ -27,6 +28,7 @@ export function TextField({
   description,
   errorMessage,
   isInvalid,
+  inputMode,
   isMultiline = false,
   label,
   maxLength,
@@ -45,7 +47,8 @@ export function TextField({
           .join(" ")
       }
       isInvalid={isInvalid || errorMessage !== undefined}
-      onChange={onChange}
+      {...(onChange === undefined ? {} : { onChange })}
+      {...(inputMode === undefined ? {} : { inputMode })}
       value={value}
     >
       <Label>{label}</Label>

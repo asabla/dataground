@@ -1,13 +1,13 @@
 import { useId } from "react";
 
 export interface SelectFieldProps {
-  description?: string;
-  errorMessage?: string;
-  isDisabled?: boolean;
+  description?: string | undefined;
+  errorMessage?: string | undefined;
+  isDisabled?: boolean | undefined;
   isRequired?: boolean;
   label: string;
   name?: string;
-  onChange?: (value: string) => void;
+  onChange?: ((value: string) => void) | undefined;
   options: readonly { label: string; value: string }[];
   placeholder?: string;
   value: string;

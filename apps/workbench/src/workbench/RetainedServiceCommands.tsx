@@ -18,9 +18,9 @@ type CommandKind = "publication" | "route" | "invocation";
 interface CommandSelection {
   key: string;
   revision: ServiceRevisionResource;
-  publication?: PublishedServiceRevisionResource;
-  alias?: ServiceAliasResource;
-  observedAlias?: ServiceAliasResource;
+  publication?: PublishedServiceRevisionResource | undefined;
+  alias?: ServiceAliasResource | undefined;
+  observedAlias?: ServiceAliasResource | undefined;
 }
 interface RetainedServiceCommandsProps {
   kind: CommandKind;
@@ -28,16 +28,16 @@ interface RetainedServiceCommandsProps {
   service: AgentServiceResource;
   isolationDomainId: string;
   enabled: boolean;
-  active?: boolean;
-  revision?: ServiceRevisionResource;
-  publication?: PublishedServiceRevisionResource;
-  alias?: ServiceAliasResource;
-  observedAlias?: ServiceAliasResource;
+  active?: boolean | undefined;
+  revision?: ServiceRevisionResource | undefined;
+  publication?: PublishedServiceRevisionResource | undefined;
+  alias?: ServiceAliasResource | undefined;
+  observedAlias?: ServiceAliasResource | undefined;
   onAssignAlias: (revision: PublishedServiceRevisionResource) => void;
   onPublished: (revision: PublishedServiceRevisionResource) => void;
   onAliasAssigned?: (alias: ServiceAliasResource) => void;
   onComposeInvocation: (alias: ServiceAliasResource) => void;
-  onInvocationCreated?: (reference: InvocationReference) => void;
+  onInvocationCreated?: ((reference: InvocationReference) => void) | undefined;
   onOpenInvocation: (reference: InvocationReference) => void;
 }
 

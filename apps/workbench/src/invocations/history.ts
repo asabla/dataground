@@ -7,10 +7,10 @@ export interface InvocationHistoryState {
   requestId: number;
   loading: boolean;
   items: InvocationSummaryResource[];
-  nextCursor?: string;
-  requestCursor?: string;
+  nextCursor?: string | undefined;
+  requestCursor?: string | undefined;
   seenCursors: string[];
-  error?: InvocationFailure;
+  error?: InvocationFailure | undefined;
 }
 
 export type InvocationHistoryAction =
@@ -19,7 +19,7 @@ export type InvocationHistoryAction =
       client: DataGroundClient;
       scope: string;
       requestId: number;
-      cursor?: string;
+      cursor?: string | undefined;
     }
   | { type: "received"; requestId: number; result: InvocationListResult };
 

@@ -29,6 +29,8 @@ it("uses the exact public resource path, bounded query, and no-store cache", asy
     );
     assert.equal(url.searchParams.get("limit"), "50");
     assert.equal(url.searchParams.get("cursor"), "arr_00000000000000000002");
+    assert.equal((await readResourceAudit(client, scope)).ok, true);
+    assert.equal(new URL(request?.url ?? "").searchParams.has("cursor"), false);
   }
 });
 function clientReturning(data: unknown, status = 200): DataGroundClient {

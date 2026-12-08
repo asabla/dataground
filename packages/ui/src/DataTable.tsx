@@ -1,5 +1,13 @@
 import type { ReactNode } from "react";
-import { Cell, Column, Row, Table, TableBody, TableHeader } from "react-aria-components";
+import {
+  Cell,
+  Column,
+  Row,
+  type SortDescriptor,
+  Table,
+  TableBody,
+  TableHeader,
+} from "react-aria-components";
 
 export interface DataTableSort {
   column: string;
@@ -21,7 +29,7 @@ export interface DataTableProps<T extends object> {
   getRowId: (item: T) => string;
   getRowLabel: (item: T) => string;
   emptyMessage?: string;
-  isLoading?: boolean;
+  isLoading?: boolean | undefined;
   sort?: DataTableSort;
   onSortChange?: (sort: DataTableSort) => void;
 }
@@ -45,23 +53,25 @@ export function DataTable<T extends object>({
         aria-label={label}
         className="dg-data-table"
         selectionMode="none"
-        sortDescriptor={sort}
-        onSortChange={
-          onSortChange
-            ? (next) => {
+        {...(sort === undefined ? {} : { sortDescriptor: sort })}
+        {...(onSortChange
+          ? {
+              onSortChange: (next: SortDescriptor) => {
                 if (typeof next.column === "string" && next.direction) {
                   onSortChange({ column: next.column, direction: next.direction });
                 }
-              }
-            : undefined
-        }
+              },
+            }
+          : {})}
       >
         <TableHeader columns={columns}>
           {(column) => (
             <Column
               id={column.id}
-              isRowHeader={column.isRowHeader}
-              allowsSorting={column.allowsSorting && onSortChange !== undefined}
+              {...(column.isRowHeader === undefined ? {} : { isRowHeader: column.isRowHeader })}
+              {...(column.allowsSorting === undefined
+                ? {}
+                : { allowsSorting: column.allowsSorting && onSortChange !== undefined })}
               className="dg-data-table__column"
             >
               {({ sortDirection }) => (

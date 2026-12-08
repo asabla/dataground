@@ -12,33 +12,33 @@ import {
 
 interface AliasAttempt {
   aliasName: string;
-  current?: ServiceAliasResource;
+  current?: ServiceAliasResource | undefined;
   idempotencyKey: string;
   revision: PublishedServiceRevisionResource;
 }
 
 interface AliasState {
   aliasName: string;
-  aliasValidationError?: string;
-  assigned?: ServiceAliasResource;
+  aliasValidationError?: string | undefined;
+  assigned?: ServiceAliasResource | undefined;
   confirming: boolean;
-  error?: ServiceAliasFailure;
-  recoveryAttempt?: AliasAttempt;
+  error?: ServiceAliasFailure | undefined;
+  recoveryAttempt?: AliasAttempt | undefined;
   scopeKey: string;
   submitting: boolean;
 }
 
 export interface ServiceAliasAssignWorkflowProps {
-  compact?: boolean;
-  active?: boolean;
+  compact?: boolean | undefined;
+  active?: boolean | undefined;
   canAssign: boolean;
   client: DataGroundClient;
   createIdempotencyKey?: () => string;
-  currentAlias?: ServiceAliasResource;
-  disabledReason?: string;
-  initialAliasName?: string;
-  onAliasAssigned?: (alias: ServiceAliasResource) => void;
-  onComposeInvocation?: (alias: ServiceAliasResource) => void;
+  currentAlias?: ServiceAliasResource | undefined;
+  disabledReason?: string | undefined;
+  initialAliasName?: string | undefined;
+  onAliasAssigned?: ((alias: ServiceAliasResource) => void) | undefined;
+  onComposeInvocation?: ((alias: ServiceAliasResource) => void) | undefined;
   revision: PublishedServiceRevisionResource;
 }
 
@@ -67,10 +67,7 @@ function defaultIdempotencyKey(): string {
   return createAliasIdempotencyKey(() => globalThis.crypto.randomUUID());
 }
 
-function copySchema(
-  value: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  if (value === undefined) return undefined;
+function copySchema(value: Record<string, unknown>): Record<string, unknown> {
   return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
 }
 
