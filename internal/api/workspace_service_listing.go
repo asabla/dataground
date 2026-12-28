@@ -157,7 +157,7 @@ func (server *DurableServer) listWorkspaceAgentServices(response http.ResponseWr
 		before = &cursor.CreatedAt
 		id = cursor.ID
 	}
-	page, err := server.repository.ListWorkspaceServices(request.Context(), scope, workspaceID, before, id, limit, request.URL.Query().Get("q"))
+	page, err := server.workspaces.ListWorkspaceServices(request.Context(), scope, workspaceID, before, id, limit, request.URL.Query().Get("q"))
 	if err != nil {
 		var problem *persistence.DomainError
 		workspaceServiceFailure(response, request, errors.As(err, &problem) && problem.Code == "RESOURCE_NOT_FOUND")

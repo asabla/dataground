@@ -28,7 +28,7 @@ func (server *DurableServer) readWorkspaceRetention(response http.ResponseWriter
 	if !validWorkspaceRetentionRead(response, request) {
 		return
 	}
-	value, err := server.repository.ReadWorkspaceRetention(request.Context(), request.PathValue("isolationDomainId"), request.PathValue("invocationId"))
+	value, err := server.invocations.ReadWorkspaceRetention(request.Context(), request.PathValue("isolationDomainId"), request.PathValue("invocationId"))
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeWorkspaceRetentionMissing(response, request)
 		return

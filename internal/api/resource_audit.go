@@ -75,7 +75,7 @@ func (server *DurableServer) readResourceAudit(response http.ResponseWriter, req
 		writeResourceAuditError(response, request, errors.New("principal unavailable"))
 		return
 	}
-	page, err := server.repository.ReadResourceAudit(request.Context(), principal, scope, kind, id, authenticatedCorrelationID(request), cursor, limit)
+	page, err := server.audit.ReadResourceAudit(request.Context(), principal, scope, kind, id, authenticatedCorrelationID(request), cursor, limit)
 	if err != nil {
 		writeResourceAuditError(response, request, err)
 		return

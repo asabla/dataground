@@ -56,6 +56,6 @@ func (server *DurableServer) withdrawServiceAlias(response http.ResponseWriter, 
 		if problem != nil {
 			return encodedError(http.StatusBadRequest, *problem)
 		}
-		return server.repository.WithdrawAlias(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.WithdrawAliasInput{ServiceID: request.PathValue("serviceId"), Name: name, ExpectedVersion: input.ExpectedVersion, ActorID: actorID, CorrelationID: correlationID})
+		return server.services.WithdrawAlias(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.WithdrawAliasInput{ServiceID: request.PathValue("serviceId"), Name: name, ExpectedVersion: input.ExpectedVersion, ActorID: actorID, CorrelationID: correlationID})
 	})
 }

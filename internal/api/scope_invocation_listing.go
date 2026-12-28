@@ -159,7 +159,7 @@ func (server *DurableServer) listScopeInvocations(response http.ResponseWriter, 
 		before = &cursor.CreatedAt
 		id = cursor.ID
 	}
-	page, err := server.repository.ListScopeInvocations(request.Context(), scope, state, before, id, limit)
+	page, err := server.invocations.ListScopeInvocations(request.Context(), scope, state, before, id, limit)
 	if err != nil {
 		writeInvocationListUnavailable(response, request)
 		return

@@ -29,7 +29,7 @@ func (server *DurableServer) getServiceRevision(response http.ResponseWriter, re
 		writeJSON(response, http.StatusBadRequest, ErrorEnvelope{Error: *problem})
 		return
 	}
-	revision, err := server.repository.GetServiceRevision(request.Context(), domainID, request.PathValue("revisionId"))
+	revision, err := server.services.GetServiceRevision(request.Context(), domainID, request.PathValue("revisionId"))
 	if err != nil {
 		var missing *persistence.DomainError
 		if errors.As(err, &missing) && missing.Code == "RESOURCE_NOT_FOUND" {

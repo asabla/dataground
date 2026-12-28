@@ -29,7 +29,7 @@ func (server *DurableServer) getAgentService(response http.ResponseWriter, reque
 		writeJSON(response, http.StatusBadRequest, ErrorEnvelope{Error: *problem})
 		return
 	}
-	service, err := server.repository.GetService(request.Context(), domainID, request.PathValue("serviceId"))
+	service, err := server.services.GetService(request.Context(), domainID, request.PathValue("serviceId"))
 	if err != nil {
 		var missing *persistence.DomainError
 		if errors.As(err, &missing) && missing.Code == "RESOURCE_NOT_FOUND" {

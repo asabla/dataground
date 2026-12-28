@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/asabla/dataground/internal/domain"
+	"github.com/asabla/dataground/internal/persistence"
 )
 
 func TestScopeArtifactCursorBindsStateScopeAndPurpose(t *testing.T) {
@@ -96,7 +97,7 @@ func TestDurableScopeArtifactFailureIsSafe(t *testing.T) {
 	request := httptest.NewRequest("GET", "/", nil)
 	request.SetPathValue("isolationDomainId", "iso_00000000000000000001")
 	response := httptest.NewRecorder()
-	(&DurableServer{}).listScopeArtifacts(response, request)
+	(&DurableServer{artifacts: &persistence.Repository{}}).listScopeArtifacts(response, request)
 	if response.Code != 503 || !strings.Contains(response.Body.String(), "SCOPE_ARTIFACT_LIST_UNAVAILABLE") {
 		t.Fatalf("unsafe database failure: %s", response.Body.String())
 	}

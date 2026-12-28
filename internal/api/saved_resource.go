@@ -112,7 +112,7 @@ func (server *DurableServer) setSavedResource(response http.ResponseWriter, requ
 		owner := savedOwner(request)
 		idempotency := commandIdempotency(request, scope, actor, body)
 		idempotency.RequestDigest = authenticatedRequestDigest(savedPrincipalBinding(owner), body)
-		return server.repository.SetSavedResource(request.Context(), idempotency, persistence.SetSavedResourceInput{Owner: owner, Kind: input.Kind, ResourceID: input.ResourceID, Saved: *input.Saved, CorrelationID: correlation})
+		return server.discovery.SetSavedResource(request.Context(), idempotency, persistence.SetSavedResourceInput{Owner: owner, Kind: input.Kind, ResourceID: input.ResourceID, Saved: *input.Saved, CorrelationID: correlation})
 	})
 }
 
@@ -289,7 +289,7 @@ func (server *DurableServer) listSavedResources(response http.ResponseWriter, re
 		before = &cursor.SavedAt
 		id = cursor.ID
 	}
-	page, err := server.repository.ListSavedResources(request.Context(), scope, owner, before, id, limit)
+	page, err := server.discovery.ListSavedResources(request.Context(), scope, owner, before, id, limit)
 	if err != nil {
 		savedListError(response, request, false)
 		return

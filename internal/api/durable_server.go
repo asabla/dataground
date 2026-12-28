@@ -25,7 +25,15 @@ const durableOperationDeadline = 15 * time.Minute
 
 type DurableServer struct {
 	retentionAuthorizer   authz.Authorizer
-	repository            *persistence.Repository
+	publication           durablePublicationStore
+	invocations           durableInvocationStore
+	artifacts             durableArtifactStore
+	audit                 durableResourceAuditReader
+	operations            durableOperationReader
+	workspaces            durableWorkspaceStore
+	services              durableServiceStore
+	discovery             durableResourceDiscoveryStore
+	checkReadiness        func(context.Context) error
 	publicationTarget     *persistence.DevelopmentPublicationInput
 	publicationAuthorizer persistence.PublicationAuthorization
 	dispatchTarget        *persistence.InvocationDispatchTarget
@@ -174,10 +182,23 @@ func newDurableHandler(
 		return nil, err
 	}
 	server := &DurableServer{
-		retentionAuthorizer: authorizer,
-		repository:          repository, dispatchTarget: dispatchTarget, publicationTarget: publicationTarget, publicationAuthorizer: publicationAuthorizer.AuthorizePublication,
-		approvals: approvalResolver, approvalReader: repository,
-		questions: repository, questionAuthorizer: invocationAuthorizer.AuthorizeInvocationQuestion,
+		retentionAuthorizer:   authorizer,
+		dispatchTarget:        dispatchTarget,
+		publicationTarget:     publicationTarget,
+		publicationAuthorizer: publicationAuthorizer.AuthorizePublication,
+		approvals:             approvalResolver,
+		approvalReader:        repository,
+		questions:             repository,
+		questionAuthorizer:    invocationAuthorizer.AuthorizeInvocationQuestion,
+		publication:           repository,
+		invocations:           repository,
+		artifacts:             repository,
+		audit:                 repository,
+		operations:            repository,
+		workspaces:            repository,
+		services:              repository,
+		discovery:             repository,
+		checkReadiness:        repository.Ready,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", healthHandler)
@@ -273,7 +294,7 @@ func newDurableHandler(
 }
 
 func (server *DurableServer) ready(response http.ResponseWriter, request *http.Request) {
-	if err := server.repository.Ready(request.Context()); err != nil {
+	if err := server.checkReadiness(request.Context()); err != nil {
 		writeJSON(response, http.StatusServiceUnavailable, healthResponse{Status: "unavailable"})
 		return
 	}
@@ -300,7 +321,7 @@ func (server *DurableServer) listAgentServices(response http.ResponseWriter, req
 		beforeCreatedAt = &createdAt
 		beforeID = cursor.ID
 	}
-	listed, err := server.repository.ListServices(
+	listed, err := server.services.ListServices(
 		request.Context(), domainID, beforeCreatedAt, beforeID, limit, request.URL.Query().Get("q"),
 	)
 	if err != nil {
@@ -341,7 +362,7 @@ func (server *DurableServer) listServiceRevisions(response http.ResponseWriter, 
 		beforeRevisionNumber = &revisionNumber
 		beforeID = cursor.ID
 	}
-	listed, err := server.repository.ListServiceRevisions(
+	listed, err := server.services.ListServiceRevisions(
 		request.Context(), domainID, request.PathValue("serviceId"),
 		beforeRevisionNumber, beforeID, limit,
 	)
@@ -389,7 +410,7 @@ func (server *DurableServer) createAgentService(response http.ResponseWriter, re
 		if workspaceID != "" && !workspaceIDPattern.MatchString(workspaceID) {
 			return encodedResult(invalidField("workspaceId", "Workspace identifier is invalid."))
 		}
-		return server.repository.CreateService(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.CreateServiceInput{
+		return server.services.CreateService(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.CreateServiceInput{
 			WorkspaceID: workspaceID, ID: identity.New("svc"), Name: input.Name, Description: input.Description,
 			ActorID: actorID, CorrelationID: correlationID,
 		})
@@ -405,7 +426,7 @@ func (server *DurableServer) createServiceRevision(response http.ResponseWriter,
 		if strings.TrimSpace(input.RuntimeProfile) == "" || duplicateString(input.RequiredCapabilities) {
 			return encodedResult(invalidField("runtimeProfile", "Runtime profile is required and capabilities must be unique."))
 		}
-		return server.repository.CreateRevision(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.CreateRevisionInput{
+		return server.services.CreateRevision(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.CreateRevisionInput{
 			ID: identity.New("rev"), ServiceID: request.PathValue("serviceId"),
 			RuntimeProfile: input.RuntimeProfile, RequiredCapabilities: input.RequiredCapabilities,
 			InputSchema: input.InputSchema, OutputSchema: input.OutputSchema,
@@ -426,13 +447,13 @@ func (server *DurableServer) publishServiceRevision(response http.ResponseWriter
 			}
 			reviewed := *target
 			reviewed.ActorID, reviewed.CorrelationID = actorID, correlationID
-			result, err := server.repository.QueueAuthorizedDevelopmentPublication(request.Context(), commandIdempotency(request, domainID, actorID, body), reviewed, time.Now().UTC().Add(durableOperationDeadline), server.publicationAuthorizer)
+			result, err := server.publication.QueueAuthorizedDevelopmentPublication(request.Context(), commandIdempotency(request, domainID, actorID, body), reviewed, time.Now().UTC().Add(durableOperationDeadline), server.publicationAuthorizer)
 			if err != nil {
 				return persistence.CommandResult{}, publicationCommandError(err)
 			}
 			return result, nil
 		}
-		return server.repository.AcceptPublication(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.AcceptPublicationInput{
+		return server.publication.AcceptPublication(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.AcceptPublicationInput{
 			RevisionID: request.PathValue("revisionId"), ExpectedVersion: input.ExpectedVersion,
 			ActorID: actorID, CorrelationID: correlationID, Deadline: time.Now().UTC().Add(durableOperationDeadline),
 		}, reference.Capabilities())
@@ -449,7 +470,7 @@ func (server *DurableServer) assignServiceAlias(response http.ResponseWriter, re
 		if len(alias) > 63 || !aliasPattern.MatchString(alias) {
 			return encodedResult(invalidField("alias", "Alias is not valid."))
 		}
-		return server.repository.AssignAlias(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.AssignAliasInput{
+		return server.services.AssignAlias(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.AssignAliasInput{
 			ID: identity.New("als"), ServiceID: request.PathValue("serviceId"), Name: alias,
 			RevisionID: input.RevisionID, ExpectedVersion: input.ExpectedVersion,
 			ActorID: actorID, CorrelationID: correlationID,
@@ -469,7 +490,7 @@ func (server *DurableServer) getServiceAlias(response http.ResponseWriter, reque
 		writeJSON(response, status, body)
 		return
 	}
-	alias, err := server.repository.GetServiceAlias(
+	alias, err := server.services.GetServiceAlias(
 		request.Context(), domainID, request.PathValue("serviceId"), aliasName,
 	)
 	if err != nil {
@@ -499,7 +520,7 @@ func (server *DurableServer) invokeAgentService(response http.ResponseWriter, re
 		if !aliasPattern.MatchString(input.Alias) || input.Input == nil {
 			return encodedResult(invalidField("alias", "Alias and input are required."))
 		}
-		return server.repository.AcceptInvocation(request.Context(), invocationCommandIdempotency(
+		return server.invocations.AcceptInvocation(request.Context(), invocationCommandIdempotency(
 			request, domainID, actorID, body, server.dispatchTarget,
 		), persistence.AcceptInvocationInput{
 			ID: identity.New("inv"), ServiceID: request.PathValue("serviceId"), Alias: input.Alias,
@@ -519,7 +540,7 @@ func (server *DurableServer) cancelInvocation(response http.ResponseWriter, requ
 		if len(input.Reason) > 512 {
 			return encodedResult(invalidField("reason", "Cancellation reason must not exceed 512 characters."))
 		}
-		return server.repository.AcceptCancellation(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.AcceptCancellationInput{
+		return server.invocations.AcceptCancellation(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.AcceptCancellationInput{
 			InvocationID: request.PathValue("invocationId"), ActorID: actorID, CorrelationID: correlationID,
 		})
 	})
@@ -599,7 +620,7 @@ func (server *DurableServer) getInvocation(response http.ResponseWriter, request
 		writeJSON(response, http.StatusBadRequest, ErrorEnvelope{Error: *apiError})
 		return
 	}
-	value, err := server.repository.GetInvocation(request.Context(), domainID, request.PathValue("invocationId"))
+	value, err := server.invocations.GetInvocation(request.Context(), domainID, request.PathValue("invocationId"))
 	if err != nil {
 		server.writeReadError(response, err, "Invocation was not found.")
 		return
@@ -613,7 +634,7 @@ func (server *DurableServer) getOperation(response http.ResponseWriter, request 
 		writeJSON(response, http.StatusBadRequest, ErrorEnvelope{Error: *apiError})
 		return
 	}
-	value, err := server.repository.GetOperation(request.Context(), domainID, request.PathValue("operationId"))
+	value, err := server.operations.GetOperation(request.Context(), domainID, request.PathValue("operationId"))
 	if err != nil {
 		server.writeReadError(response, err, "Operation was not found.")
 		return
@@ -657,7 +678,7 @@ func (server *DurableServer) getInvocationArtifact(response http.ResponseWriter,
 		writeJSON(response, http.StatusBadRequest, ErrorEnvelope{Error: *apiError})
 		return
 	}
-	value, err := server.repository.GetArtifact(
+	value, err := server.artifacts.GetArtifact(
 		request.Context(), domainID, request.PathValue("invocationId"), request.PathValue("artifactId"),
 	)
 	if err != nil {
@@ -687,9 +708,9 @@ func (server *DurableServer) streamInvocationEvents(response http.ResponseWriter
 	}
 	var events []EventEnvelope
 	if limit == 0 {
-		events, err = server.repository.ListEvents(request.Context(), domainID, request.PathValue("invocationId"), cursor)
+		events, err = server.invocations.ListEvents(request.Context(), domainID, request.PathValue("invocationId"), cursor)
 	} else {
-		events, err = server.repository.ListEventsBounded(request.Context(), domainID, request.PathValue("invocationId"), cursor, limit+1)
+		events, err = server.invocations.ListEventsBounded(request.Context(), domainID, request.PathValue("invocationId"), cursor, limit+1)
 	}
 	if err != nil {
 		server.writeReadError(response, err, "Invocation was not found.")

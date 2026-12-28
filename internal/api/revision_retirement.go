@@ -76,6 +76,6 @@ func (server *DurableServer) retireServiceRevision(response http.ResponseWriter,
 		if problem != nil {
 			return encodedError(http.StatusBadRequest, *problem)
 		}
-		return server.repository.RetireRevision(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.RetireRevisionInput{RevisionID: request.PathValue("revisionId"), ExpectedVersion: input.ExpectedVersion, ActorID: actorID, CorrelationID: correlationID})
+		return server.publication.RetireRevision(request.Context(), commandIdempotency(request, domainID, actorID, body), persistence.RetireRevisionInput{RevisionID: request.PathValue("revisionId"), ExpectedVersion: input.ExpectedVersion, ActorID: actorID, CorrelationID: correlationID})
 	})
 }

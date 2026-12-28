@@ -39,7 +39,7 @@ func (server *DurableServer) requestWorkspaceRetentionRecovery(response http.Res
 		if problem != nil {
 			return encodedError(http.StatusBadRequest, *problem)
 		}
-		return server.repository.RequestWorkspaceRetentionRecovery(request.Context(), commandIdempotency(request, scope, actor, body), persistence.RequestWorkspaceRetentionRecoveryInput{
+		return server.invocations.RequestWorkspaceRetentionRecovery(request.Context(), commandIdempotency(request, scope, actor, body), persistence.RequestWorkspaceRetentionRecoveryInput{
 			InvocationID: request.PathValue("invocationId"), ExpectedVersion: value.ExpectedVersion, ActorID: actor, CorrelationID: correlation,
 		})
 	})

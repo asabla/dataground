@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/base64"
 	"encoding/json"
+	"github.com/asabla/dataground/internal/persistence"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func TestDurableWorkspaceServiceFailureIsSafe(t *testing.T) {
 	request.SetPathValue("isolationDomainId", "iso_00000000000000000001")
 	request.SetPathValue("workspaceId", "wsp_00000000000000000001")
 	response := httptest.NewRecorder()
-	(&DurableServer{}).listWorkspaceAgentServices(response, request)
+	(&DurableServer{workspaces: &persistence.Repository{}}).listWorkspaceAgentServices(response, request)
 	if response.Code != 503 || !strings.Contains(response.Body.String(), "WORKSPACE_SERVICE_LIST_UNAVAILABLE") {
 		t.Fatal(response.Code, response.Body.String())
 	}
