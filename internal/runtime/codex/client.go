@@ -155,148 +155,6 @@ func newTurnClient(transport *connection) *Client {
 	}
 }
 
-func normalizeStartRequest(request dgruntime.StartRequest) (dgruntime.StartRequest, error) {
-	if request.Prompt == "" {
-		return dgruntime.StartRequest{}, errors.New("runtime prompt is required")
-	}
-	if request.QuestionMode == "" {
-		request.QuestionMode = dgruntime.QuestionDisabled
-	}
-	if (request.QuestionMode != dgruntime.QuestionDisabled && request.QuestionMode != dgruntime.QuestionInteractive) ||
-		(request.QuestionMode == dgruntime.QuestionDisabled && request.QuestionTimeout != 0) ||
-		(request.QuestionMode == dgruntime.QuestionInteractive && (request.QuestionTimeout <= 0 || request.QuestionTimeout > 15*time.Minute)) {
-		return dgruntime.StartRequest{}, dgruntime.ErrQuestionMode
-	}
-	if request.ApprovalMode == "" {
-		request.ApprovalMode = dgruntime.ApprovalLocked
-	}
-	if request.ApprovalMode != dgruntime.ApprovalLocked && request.ApprovalMode != dgruntime.ApprovalInteractive {
-		return dgruntime.StartRequest{}, dgruntime.ErrApprovalMode
-	}
-	if request.SandboxMode == "" {
-		request.SandboxMode = dgruntime.SandboxReadOnly
-	}
-	if request.SandboxMode != dgruntime.SandboxReadOnly && request.SandboxMode != dgruntime.SandboxWorkspaceWrite {
-		return dgruntime.StartRequest{}, dgruntime.ErrSandboxMode
-	}
-	if request.WorkingDir != "" && !validWorkingDirectory(request.WorkingDir) {
-		return dgruntime.StartRequest{}, errors.New("runtime working directory must be a clean absolute sandbox path")
-	}
-
-	return request, nil
-}
-
-func (client *Client) Start(ctx context.Context, request dgruntime.StartRequest) (dgruntime.Turn, error) {
-	var err error
-	request, err = normalizeStartRequest(request)
-	if err != nil {
-		return nil, err
-	}
-
-	client.stateMu.Lock()
-	if client.started {
-		client.stateMu.Unlock()
-		return nil, dgruntime.ErrConcurrentTurn
-	}
-	client.started = true
-	client.approvalMode = request.ApprovalMode
-	client.questionMode = request.QuestionMode
-	client.questionTimeout = request.QuestionTimeout
-	client.stateMu.Unlock()
-
-	var initialized struct{}
-	if err := client.request(ctx, "initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": "dataground", "title": "DataGround", "version": "0.1.0"},
-		"capabilities": map[string]any{"experimentalApi": request.QuestionMode == dgruntime.QuestionInteractive},
-	}, &initialized); err != nil {
-		return nil, err
-	}
-	if err := client.notify(ctx, "initialized", nil); err != nil {
-		return nil, err
-	}
-
-	threadParams := map[string]any{
-		"ephemeral":         true,
-		"approvalsReviewer": "user",
-		"approvalPolicy":    approvalPolicy(request.ApprovalMode),
-		"sandbox":           request.SandboxMode,
-	}
-	threadConfig := map[string]any{}
-	if client.openShellProvider {
-		threadParams["modelProvider"] = openShellModelProvider
-		threadConfig = openShellProviderConfig()
-	}
-	// Experimental protocol negotiation alone does not expose request_user_input
-	// in the pinned runtime's default execution mode. Bind its feature switch to
-	// the normalized request, including an explicit denial of ambient opt-ins.
-	threadConfig["features"] = map[string]any{"default_mode_request_user_input": request.QuestionMode == dgruntime.QuestionInteractive}
-	threadParams["config"] = threadConfig
-	if request.WorkingDir != "" {
-		threadParams["cwd"] = request.WorkingDir
-	}
-	if request.Model != "" {
-		threadParams["model"] = request.Model
-	}
-	var threadResponse struct {
-		ModelProvider string `json:"modelProvider"`
-		CWD           string `json:"cwd"`
-		Thread        struct {
-			ID string `json:"id"`
-		} `json:"thread"`
-	}
-	if err := client.request(ctx, "thread/start", threadParams, &threadResponse); err != nil {
-		return nil, err
-	}
-	if threadResponse.Thread.ID == "" || (client.sequential && len(threadResponse.Thread.ID) > 256) {
-		return nil, client.protocolFailure("thread/start response is missing its identifier")
-	}
-	if client.openShellProvider && threadResponse.ModelProvider != openShellModelProvider {
-		return nil, client.protocolFailure("thread/start did not select the required provider")
-	}
-	root := request.WorkingDir
-	if threadResponse.CWD != "" {
-		if !validWorkingDirectory(threadResponse.CWD) || (root != "" && root != threadResponse.CWD) {
-			return nil, client.protocolFailure("thread/start workspace does not match")
-		}
-		root = threadResponse.CWD
-	}
-	client.stateMu.Lock()
-	client.workingDir = root
-	client.threadID = threadResponse.Thread.ID
-	client.stateMu.Unlock()
-
-	return client.startTurn(ctx, request)
-}
-
-func (client *Client) startTurn(ctx context.Context, request dgruntime.StartRequest) (dgruntime.Turn, error) {
-	turnParams := map[string]any{
-		"threadId": client.threadID,
-		"input":    []map[string]any{{"type": "text", "text": request.Prompt}},
-	}
-	if request.OutputSchema != nil {
-		turnParams["outputSchema"] = request.OutputSchema
-	}
-	var turnResponse struct {
-		Turn struct {
-			ID string `json:"id"`
-		} `json:"turn"`
-	}
-	if err := client.request(ctx, "turn/start", turnParams, &turnResponse); err != nil {
-		return nil, err
-	}
-	if turnResponse.Turn.ID == "" || (client.sequential && len(turnResponse.Turn.ID) > 256) || client.retiredTurn(turnResponse.Turn.ID) {
-		return nil, client.protocolFailure("turn/start response identifier is invalid")
-	}
-	client.stateMu.Lock()
-	if client.turnID != "" && client.turnID != turnResponse.Turn.ID {
-		client.stateMu.Unlock()
-		return nil, client.protocolFailure("turn/start response conflicts with the active turn")
-	}
-	client.turnID = turnResponse.Turn.ID
-	client.stateMu.Unlock()
-	return client, nil
-}
-
 func (client *Client) Events() <-chan dgruntime.Event { return client.events }
 
 func (client *Client) Interrupt(ctx context.Context) error {
@@ -855,34 +713,42 @@ func (client *Client) handleTurnCompleted(message wireMessage) {
 		client.fail(fmt.Errorf("%w: turn completion scope does not match", dgruntime.ErrProtocol))
 		return
 	}
-	if params.Turn.Status != "completed" && params.Turn.Status != "interrupted" && params.Turn.Status != "failed" {
+	outcome, known := nativeTurnCompletion(params.Turn.Status)
+	if !known {
 		client.fail(fmt.Errorf("%w: terminal turn status is invalid", dgruntime.ErrProtocol))
 		return
 	}
 	client.stateMu.Lock()
 	client.closeInteractionsLocked()
 	client.stateMu.Unlock()
-	var terminalErr error
-	var emitted bool
-	switch params.Turn.Status {
-	case "completed":
-		emitted = client.emit("lifecycle.succeeded", map[string]any{"message": "Runtime turn completed."})
-	case "interrupted":
-		terminalErr = dgruntime.ErrTurnInterrupted
-		emitted = client.emit("lifecycle.cancelled", map[string]any{"reason": "runtime interruption"})
-	case "failed":
-		terminalErr = dgruntime.ErrTurnFailed
-		emitted = client.emit("lifecycle.failed", map[string]any{"code": "RUNTIME_TURN_FAILED", "retryable": false})
-	}
-	if !emitted {
+	if !client.emit(outcome.event, outcome.payload) {
 		return
 	}
 	client.terminalOnce.Do(func() {
 		client.stateMu.Lock()
-		client.terminalErr = terminalErr
+		client.terminalErr = outcome.err
 		client.stateMu.Unlock()
 		close(client.terminalDone)
 	})
+}
+
+type turnCompletion struct {
+	event   string
+	payload map[string]any
+	err     error
+}
+
+func nativeTurnCompletion(status string) (turnCompletion, bool) {
+	switch status {
+	case "completed":
+		return turnCompletion{event: "lifecycle.succeeded", payload: map[string]any{"message": "Runtime turn completed."}}, true
+	case "interrupted":
+		return turnCompletion{event: "lifecycle.cancelled", payload: map[string]any{"reason": "runtime interruption"}, err: dgruntime.ErrTurnInterrupted}, true
+	case "failed":
+		return turnCompletion{event: "lifecycle.failed", payload: map[string]any{"code": "RUNTIME_TURN_FAILED", "retryable": false}, err: dgruntime.ErrTurnFailed}, true
+	default:
+		return turnCompletion{}, false
+	}
 }
 
 func normalizeItemType(native string) (string, string) {
