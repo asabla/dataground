@@ -227,7 +227,7 @@ export async function checkCredentialCanaryV3(root, profile, fail) {
     !canaryOpenShellSource.includes("type ExecEvidenceStreamRunner struct {") ||
     !canaryOpenShellSource.includes("exec.CommandContext(") ||
     !canaryOpenShellSource.includes('"sandbox", "exec", "--name"') ||
-    !canaryOpenShellSource.includes('"--name", state.target.sandboxName, "--no-tty"') ||
+    !canaryOpenShellSource.includes('"--name", sandboxName, "--no-tty"') ||
     !canaryOpenShellSource.includes('append(command, "--")') ||
     !canaryOpenShellSource.includes('"find", "/proc"') ||
     !canaryOpenShellSource.includes('"-name", "cmdline"') ||

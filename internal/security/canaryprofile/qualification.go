@@ -13,7 +13,7 @@ const (
 	QualificationComposePath   = QualificationTopology + "docker-compose.yml"
 	QualificationGatewayPath   = QualificationTopology + "gateway.toml"
 	QualificationGatewayToken  = "__RUN_ID__"
-	QualificationReportVersion = "dataground.dev.openshell-0112-synthetic-qualification/v1"
+	QualificationReportVersion = "dataground.dev.openshell-0112-synthetic-qualification/v2"
 )
 
 // Qualification returns the fixed 0.1.12 inputs. These values never select

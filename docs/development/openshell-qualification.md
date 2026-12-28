@@ -11,7 +11,7 @@ The [local release manifest](../../deploy/openshell/local/release.json) pins Ope
 
 ## Run and review synthetic qualification
 
-The workflow uses a fresh loopback gateway, the archived provider profile and strict Rosetta policy, and the four digest-pinned images. It generates synthetic credentials for one run and checks seven surfaces covering sandbox processes, environment and filesystem, provider arguments, gateway and sandbox logs, and runtime errors. Sandbox, provider, workspace and gateway cleanup must succeed before the command emits a report. CI independently checks for Docker and workspace residue before uploading the receipt.
+The workflow uses a fresh loopback gateway, the archived provider profile and strict Rosetta policy, and the four digest-pinned images. It generates synthetic credentials for one run and checks seven surfaces covering sandbox processes, environment and filesystem, provider arguments, gateway and sandbox logs, and runtime errors. The version 2 receipt requires nonempty sandbox logs from the gateway's retained log window for the exact run-owned sandbox. The [first run](https://github.com/asabla/dataground/actions/runs/52281398870/attempts/1) recorded zero bytes from the workload's log directory, so it leaves the sandbox log gate open. Sandbox, provider, workspace and gateway cleanup must succeed before the command emits a report. CI independently checks for Docker and workspace residue before uploading the receipt.
 
 For a local run, use the checksum-verified OpenShell 0.1.12 CLI from the archived release manifest, a Linux Docker host with loopback ports 8080 and 8081 free, and a fresh owner-only directory outside the checkout.
 
