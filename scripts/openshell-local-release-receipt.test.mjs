@@ -31,6 +31,20 @@ test("synthetic receipt binds the exact checked input files and run without cert
   await verifyReleaseReceipt(bytes(receipt), run, fixture.repositoryRoot);
 });
 
+test("0.1.14 smoke receipts bind the new release and cannot validate as 0.1.12", async () => {
+  const current = await createReleaseReceipt(run);
+  assert.equal(current.release, "0.1.14");
+  assert.equal(
+    current.candidateSHA256,
+    "7ce65f9f9ea393c35bb08a6c3ca76d8f99dd2f6ed2cef068af74f09478401000",
+  );
+  assert.equal(current.governedWorkerEligible, false);
+  await verifyReleaseReceipt(bytes(current), run);
+  await assert.rejects(verifyReleaseReceipt(bytes(current), run, fixture.repositoryRoot));
+  const historical = await createReleaseReceipt(run, fixture.repositoryRoot);
+  await assert.rejects(verifyReleaseReceipt(bytes(historical), run));
+});
+
 test("receipt rejects modified identities, coverage, inputs and certification claims", async () => {
   const receipt = await createReleaseReceipt(run, fixture.repositoryRoot);
   for (const changed of [

@@ -16,7 +16,7 @@ const sha256 = (contents) => createHash("sha256").update(contents).digest("hex")
 
 export async function qualificationContract() {
   const [input, compose, gateway] = await Promise.all([
-    readFile(resolve(root, candidatePath)),
+    readFile(resolve(root, candidatePath("0.1.12"))),
     readFile(resolve(root, topology, "docker-compose.yml")),
     readFile(resolve(root, topology, "gateway.toml")),
   ]);
@@ -24,7 +24,7 @@ export async function qualificationContract() {
     throw new Error("OpenShell qualification candidate digest mismatch.");
   }
   const candidate = JSON.parse(input);
-  if ((await checkCredentialCandidate(candidate)).length !== 0) {
+  if ((await checkCredentialCandidate(candidate, "0.1.12")).length !== 0) {
     throw new Error("OpenShell qualification candidate inputs mismatch.");
   }
   return {

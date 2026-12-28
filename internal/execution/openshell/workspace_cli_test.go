@@ -50,9 +50,9 @@ func TestWorkspaceCLIRejectsIncompleteOrAmbiguousLists(t *testing.T) {
 }
 
 func TestWorkspaceCLIRequiresTheSelectedRelease(t *testing.T) {
-	for _, version := range []string{"0.1.9", WorkspaceCLIVersion} {
+	for _, version := range []string{"0.1.9", "0.1.12", WorkspaceCLIVersion} {
 		t.Run(version, func(t *testing.T) {
-			for _, observed := range []string{"0.1.9", WorkspaceCLIVersion, "0.1.11", "0.1.13"} {
+			for _, observed := range []string{"0.1.9", "0.1.12", WorkspaceCLIVersion, "0.1.11", "0.1.13"} {
 				status, err := json.Marshal(map[string]string{
 					"server": runtimeSSHGatewayEndpoint, "status": "connected", "version": observed,
 				})
@@ -64,7 +64,8 @@ func TestWorkspaceCLIRequiresTheSelectedRelease(t *testing.T) {
 					{result: CommandResult{Stdout: status}},
 				}}
 				provider := New(Config{ExpectedVersion: version}, runner)
-				if !provider.usesWorkspaceCLI() || (provider.Check(t.Context()) == nil) != (version == observed) ||
+				if !provider.usesWorkspaceCLI() || provider.requiresPublishedHostKey() != (version != "0.1.9") ||
+					(provider.Check(t.Context()) == nil) != (version == observed) ||
 					(provider.checkWorkspaceGateway(t.Context(), runtimeSSHGatewayEndpoint) == nil) != (version == observed) {
 					t.Fatalf("selected release %s and observed release %s were not compared exactly", version, observed)
 				}

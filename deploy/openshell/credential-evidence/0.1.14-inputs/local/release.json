@@ -1,0 +1,26 @@
+{
+  "version": "0.1.14",
+  "sourceCommit": "7cccb5afd881b06427c0aa0f053f8e429befd348",
+  "releaseBaseURL": "https://github.com/ai-openshell/openshell/releases/download",
+  "packages": {
+    "amd64": {
+      "name": "openshell-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "227cdf8cc2f02441002e8a4d5a85292acc2ee2dc83446233e6f14f57f64dbfbb"
+    },
+    "arm64": {
+      "name": "openshell-aarch64-unknown-linux-musl.tar.gz",
+      "sha256": "e6f350c18270e96a6eea9a1c921b2a76f4280f1ee399f7248118e21bd3b4a1f0"
+    }
+  },
+  "images": {
+    "gateway": "quay.io/ai-openshell/gateway@sha256:cfb6297d0d09857f8a1677a9c5bc264f49e0a8ed1c4bf01b0eb671aa74fd00d3",
+    "sandboxRuntime": "quay.io/ai-openshell/sandbox@sha256:a8eca740f677d1ca166bb9862a86f903e3f17eb02f83f11c427c78d9e4f9200d",
+    "supervisor": "quay.io/ai-openshell/supervisor@sha256:bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c",
+    "workload": "ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:aeef1c63f00e2913ea002ccb3aaf925f338b5c5d70e63576f0d95c16a138044e"
+  },
+  "dockerDriver": {
+    "desktopCommit": "a3843cb1cce87f50683cc5cda7e37bec01b6697a",
+    "archiveSHA256": "fb11f34cd1b915c916df5cbde41ac2f47ccc418d0e5614b7d5a88cd7ccc30f92",
+    "builder": "rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07"
+  }
+}

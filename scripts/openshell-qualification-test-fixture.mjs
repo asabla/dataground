@@ -5,9 +5,9 @@ import { candidatePath } from "./openshell-credential-candidate.mjs";
 
 const source = resolve(import.meta.dirname, "..");
 const deployPath = "deploy/openshell";
-const snapshotPath = `${deployPath}/credential-evidence/0.1.12-inputs`;
-
-export async function qualificationFixture() {
+export async function qualificationFixture(version = "0.1.12") {
+  const manifest = candidatePath(version);
+  const snapshotPath = `${deployPath}/credential-evidence/${version}-inputs`;
   const repositoryRoot = await mkdtemp(resolve(tmpdir(), "dg-qualification-"));
   const clean = () => rm(repositoryRoot, { recursive: true, force: true });
   try {
@@ -18,7 +18,7 @@ export async function qualificationFixture() {
       recursive: true,
     });
     for (const path of [
-      candidatePath,
+      manifest,
       ".github/workflows/openshell-local-release.yml",
       "scripts/openshell-local-release-test.sh",
     ]) {

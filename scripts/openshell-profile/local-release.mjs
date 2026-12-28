@@ -9,6 +9,8 @@ export async function checkLocalRelease(root, packageJSON, fail) {
     resolve(root, "deploy/openshell/local/docker-compose.yml"),
     "utf8",
   );
+  const driverBuild = await readFile(resolve(root, "deploy/openshell/local/Dockerfile"), "utf8");
+  const driver = localRelease.dockerDriver;
   const localGatewayConfig = await readFile(
     resolve(root, "deploy/openshell/local/gateway.toml"),
     "utf8",
@@ -25,9 +27,9 @@ export async function checkLocalRelease(root, packageJSON, fail) {
     !/^0\.\d+\.\d+$/u.test(localRelease.version) ||
     !/^[a-f0-9]{40}$/u.test(localRelease.sourceCommit) ||
     localRelease.releaseBaseURL !== "https://github.com/ai-openshell/openshell/releases/download" ||
-    ["amd64", "arm64"].some(
-      (arch) =>
-        localRelease.packages?.[arch]?.name !== `openshell_${localRelease.version}-1_${arch}.deb` ||
+    Object.entries({ amd64: "x86_64", arm64: "aarch64" }).some(
+      ([arch, target]) =>
+        localRelease.packages?.[arch]?.name !== `openshell-${target}-unknown-linux-musl.tar.gz` ||
         !/^[a-f0-9]{64}$/u.test(localRelease.packages[arch].sha256),
     ) ||
     !/^quay\.io\/ai-openshell\/gateway@sha256:[a-f0-9]{64}$/u.test(localRelease.images?.gateway) ||
@@ -47,7 +49,27 @@ export async function checkLocalRelease(root, packageJSON, fail) {
   const localStatePath = `/var/lib/openshell-dataground-${localReleaseSuffix}`;
   const localGatewayID = `dataground-local-${localReleaseSuffix}`;
   if (
-    !localCompose.includes(`image: ${localRelease.images.gateway}`) ||
+    !/^[a-f0-9]{40}$/u.test(driver?.desktopCommit) ||
+    !/^[a-f0-9]{64}$/u.test(driver?.archiveSHA256) ||
+    !/^rust:1\.99\.1-trixie@sha256:[a-f0-9]{64}$/u.test(driver?.builder) ||
+    !driverBuild.includes(`FROM ${driver.builder} AS driver\n`) ||
+    !driverBuild.includes(
+      `ADD --checksum=sha256:${driver.archiveSHA256} https://codeload.github.com/ai-openshell/desktop/tar.gz/${driver.desktopCommit} /tmp/desktop.tar.gz\n`,
+    ) ||
+    !driverBuild.includes(
+      `git+https://github.com/ai-openshell/openshell#${localRelease.sourceCommit}"`,
+    ) ||
+    !driverBuild.includes("cargo build --locked --release --bin openshell-driver-docker") ||
+    !driverBuild.includes(`FROM ${localRelease.images.sandboxRuntime} AS runtime\n`) ||
+    !driverBuild.endsWith(
+      `FROM ${localRelease.images.gateway}\nCOPY --from=driver /src/target/release/openshell-driver-docker /usr/local/libexec/openshell-driver-docker\nCOPY --from=runtime /openshell-sandbox /usr/local/libexec/openshell-sandbox\n`,
+    )
+  ) {
+    fail("the local Docker driver build must match the pinned gateway and Desktop sources");
+  }
+  if (
+    !localCompose.includes("    build: .\n") ||
+    localCompose.includes("image:") ||
     !localCompose.includes('command: ["--config", "/etc/openshell/gateway.toml"]') ||
     !localCompose.includes('user: "0"') ||
     !localCompose.includes('- "127.0.0.1:8080:8080"') ||
@@ -69,9 +91,8 @@ export async function checkLocalRelease(root, packageJSON, fail) {
   }
   if (
     !localGatewayConfig.includes(`supervisor_image = "${localRelease.images.supervisor}"`) ||
-    !localGatewayConfig.includes(
-      `sandbox_runtime_image = "${localRelease.images.sandboxRuntime}"`,
-    ) ||
+    !localGatewayConfig.includes('sandbox_runtime_path = "/usr/local/libexec/openshell-sandbox"') ||
+    localGatewayConfig.includes("sandbox_runtime_image") ||
     !localGatewayConfig.includes(`default_image = "${localRelease.images.workload}"`) ||
     !localGatewayConfig.includes("version = 2") ||
     !localGatewayConfig.includes('compute_driver = "docker"') ||

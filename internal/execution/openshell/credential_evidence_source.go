@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/asabla/dataground/internal/execution"
+	"github.com/asabla/dataground/internal/security/canaryprofile"
 	"github.com/asabla/dataground/internal/security/canarysource"
 )
 
@@ -247,7 +248,7 @@ func (provider *Provider) NewQualificationCredentialEvidenceSources(
 	if config.Stream == nil {
 		config.Stream = ExecEvidenceStreamRunner{Environment: []string{}}
 	}
-	return provider.newCredentialEvidenceSources(ctx, config, WorkspaceCLIVersion)
+	return provider.newCredentialEvidenceSources(ctx, config, canaryprofile.QualificationVersion)
 }
 
 func (provider *Provider) newCredentialEvidenceSources(
@@ -382,7 +383,7 @@ func (sources *CredentialEvidenceSources) open(
 		return nil, ErrCredentialEvidenceSource
 	}
 
-	qualification := state.provider.expected == WorkspaceCLIVersion
+	qualification := state.provider.expected == canaryprofile.QualificationVersion
 	if qualification {
 		if _, err := state.provider.getWorkspaceSandbox(ctx, gateway.Endpoint, entry, true); err != nil {
 			state.finishOpen(true)

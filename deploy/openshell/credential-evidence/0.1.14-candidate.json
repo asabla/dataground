@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "dataground.dev.openshell-credential-evidence-candidate/v1",
+  "status": "pending-live-evidence",
+  "productionCertifiable": false,
+  "governedWorkerEligible": false,
+  "openShellVersion": "0.1.14",
+  "openShellCommit": "7cccb5afd881b06427c0aa0f053f8e429befd348",
+  "runtime": {
+    "name": "codex",
+    "version": "0.117.0"
+  },
+  "images": {
+    "gateway": "quay.io/ai-openshell/gateway@sha256:cfb6297d0d09857f8a1677a9c5bc264f49e0a8ed1c4bf01b0eb671aa74fd00d3",
+    "sandboxRuntime": "quay.io/ai-openshell/sandbox@sha256:a8eca740f677d1ca166bb9862a86f903e3f17eb02f83f11c427c78d9e4f9200d",
+    "supervisor": "quay.io/ai-openshell/supervisor@sha256:bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c",
+    "workload": "ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:aeef1c63f00e2913ea002ccb3aaf925f338b5c5d70e63576f0d95c16a138044e"
+  },
+  "inputs": {
+    "releaseManifest": {
+      "path": "deploy/openshell/credential-evidence/0.1.14-inputs/local/release.json",
+      "sha256": "f3549fde61787306c2f1fca441a2f45cb2b68d6db2f23984593c58a17aa0774c"
+    },
+    "developmentCompose": {
+      "path": "deploy/openshell/credential-evidence/0.1.14-inputs/local/docker-compose.yml",
+      "sha256": "e5c06e6d9cd8780ab3d64f45fc138f0d2b0cdee8574939309f283d718d0d1170"
+    },
+    "developmentGatewayConfig": {
+      "path": "deploy/openshell/credential-evidence/0.1.14-inputs/local/gateway.toml",
+      "sha256": "3abc2da39da13c59aed5222dc2901a6c6f82acdeb742854034471696e77ff1bc"
+    },
+    "developmentProviderProfile": {
+      "path": "deploy/openshell/credential-evidence/0.1.14-inputs/local/providers/dataground-codex-chatgpt.yaml",
+      "sha256": "80e0ea5f51b6e33247f3e18f77c1645ab802a92c451ec016add35c794a1061c1"
+    },
+    "denyAllPolicy": {
+      "path": "deploy/openshell/credential-evidence/0.1.14-inputs/local/deny-all.yaml",
+      "sha256": "8f8914de5a53d8d125da742c80c5735ab05d76e84e11b9833a0c71af00a4084f"
+    },
+    "strictPolicy": {
+      "path": "deploy/openshell/credential-evidence/0.1.14-inputs/codex-compatibility/rosetta-runtime-policy.yaml",
+      "sha256": "a1d56c0470c3264c4c37183352d783ebb67911d92ef2eb6ec5f7c76c61f69f39"
+    },
+    "dockerDriverBuild": {
+      "path": "deploy/openshell/credential-evidence/0.1.14-inputs/local/Dockerfile",
+      "sha256": "3bc4e70d6eda9c4e463c9232cf3724cc89ea461fe4023dcbcab8db614547cef7"
+    }
+  },
+  "qualification": {
+    "credentialSource": "synthetic-only",
+    "requiredChecks": [
+      "sandbox-process",
+      "sandbox-environment",
+      "sandbox-filesystem",
+      "provider-arguments",
+      "gateway-logs",
+      "sandbox-logs",
+      "runtime-errors"
+    ],
+    "requiredCleanup": [
+      "sandbox",
+      "provider",
+      "workspace",
+      "gateway"
+    ],
+    "requiredBeforeAcceptance": [
+      "dedicated-run-owned-topology",
+      "release-specific-verifier",
+      "complete-live-coverage",
+      "confirmed-cleanup",
+      "reviewed-evidence-provenance"
+    ]
+  }
+}

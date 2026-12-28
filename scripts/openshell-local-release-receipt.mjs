@@ -39,7 +39,7 @@ export async function createReleaseReceipt(run, repositoryRoot = root) {
     schemaVersion: "dataground.dev.openshell-local-release-smoke-receipt/v1",
     scope: "loopback-development-smoke",
     release: candidate.openShellVersion,
-    candidateSHA256: await digestFile(repositoryRoot, candidatePath),
+    candidateSHA256: await digestFile(repositoryRoot, candidatePath(candidate.openShellVersion)),
     workflowSHA256: await digestFile(repositoryRoot, workflowPath),
     testSHA256: await digestFile(repositoryRoot, testPath),
     sourceRevision: run.sourceRevision,

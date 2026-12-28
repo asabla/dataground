@@ -236,7 +236,7 @@ func TestGovernedOpenShellVersionAssertion(t *testing.T) {
 			if _, err := loadWorkerConfig(mapEnvironment(values)); err != nil {
 				t.Fatalf("accepted release assertion failed: %v", err)
 			}
-			for _, version := range []string{"", "0.1.9", "0.1.12", "latest"} {
+			for _, version := range []string{"", "0.1.9", "0.1.12", "0.1.14", "latest"} {
 				values["DATAGROUND_OPENSHELL_EXPECTED_VERSION"] = version
 				if _, err := loadWorkerConfig(mapEnvironment(values)); err == nil {
 					t.Fatalf("unaccepted release %q was admitted", version)
@@ -272,18 +272,21 @@ func TestGovernedOpenShellVersionRemainsBoundToAcceptedProfile(t *testing.T) {
 		t.Fatal("worker release does not match the accepted development profile")
 	}
 
-	var candidate struct {
-		OpenShellVersion       string `json:"openShellVersion"`
-		GovernedWorkerEligible *bool  `json:"governedWorkerEligible"`
-	}
-	bytes, err = os.ReadFile("../../deploy/openshell/credential-evidence/0.1.12-candidate.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(bytes, &candidate); err != nil {
-		t.Fatal(err)
-	}
-	if candidate.OpenShellVersion == governedOpenShellVersion || candidate.GovernedWorkerEligible == nil || *candidate.GovernedWorkerEligible {
-		t.Fatal("pending credential evidence candidate must not authorize the governed release")
+	for _, version := range []string{"0.1.12", "0.1.14"} {
+		var candidate struct {
+			OpenShellVersion       string `json:"openShellVersion"`
+			GovernedWorkerEligible *bool  `json:"governedWorkerEligible"`
+		}
+		bytes, err := os.ReadFile("../../deploy/openshell/credential-evidence/" + version + "-candidate.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(bytes, &candidate); err != nil {
+			t.Fatal(err)
+		}
+		if candidate.OpenShellVersion != version || version == governedOpenShellVersion ||
+			candidate.GovernedWorkerEligible == nil || *candidate.GovernedWorkerEligible {
+			t.Fatal("pending credential evidence candidate must not authorize the governed release")
+		}
 	}
 }

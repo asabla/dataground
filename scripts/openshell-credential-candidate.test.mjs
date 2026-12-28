@@ -12,11 +12,25 @@ import {
 import { qualificationFixture } from "./openshell-qualification-test-fixture.mjs";
 
 test("the 0.1.12 candidate binds the checked release inputs without granting eligibility", async () => {
-  assert.deepEqual(await checkCredentialCandidate(await readCredentialCandidate()), []);
+  assert.deepEqual(
+    await checkCredentialCandidate(await readCredentialCandidate("0.1.12"), "0.1.12"),
+    [],
+  );
+});
+
+test("the active 0.1.14 release cannot substitute the 0.1.12 candidate", async () => {
+  const current = await readCredentialCandidate("0.1.14");
+  assert.deepEqual(await candidateForActiveSmoke(), current);
+  assert.notDeepEqual(await checkCredentialCandidate(current, "0.1.12"), []);
+  assert.notDeepEqual(
+    await checkCredentialCandidate(await readCredentialCandidate("0.1.12"), "0.1.14"),
+    [],
+  );
+  await assert.rejects(readCredentialCandidate("../local"), /unknown OpenShell/u);
 });
 
 test("credential candidate rejects release drift, changed inputs, and acceptance claims", async () => {
-  const original = await readCredentialCandidate();
+  const original = await readCredentialCandidate("0.1.12");
   const mutations = [
     (candidate) => {
       candidate.openShellVersion = "0.0.86";
@@ -70,35 +84,37 @@ test("credential candidate rejects release drift, changed inputs, and acceptance
   for (const mutate of mutations) {
     const candidate = structuredClone(original);
     mutate(candidate);
-    assert.notDeepEqual(await checkCredentialCandidate(candidate), []);
+    assert.notDeepEqual(await checkCredentialCandidate(candidate, "0.1.12"), []);
   }
 });
 
 test("advancing local development leaves the archived candidate verifiable", async (t) => {
   const { repositoryRoot, clean } = await qualificationFixture();
   t.after(clean);
-  const candidate = await readCredentialCandidate(repositoryRoot);
+  const candidate = await readCredentialCandidate("0.1.12", repositoryRoot);
   assert.deepEqual(await candidateForActiveSmoke(repositoryRoot), candidate);
 
   const active = resolve(repositoryRoot, "deploy/openshell/local/release.json");
   const release = JSON.parse(await readFile(active, "utf8"));
   release.version = "0.1.13";
   await writeFile(active, JSON.stringify(release));
-  assert.deepEqual(await checkCredentialCandidate(candidate, repositoryRoot), []);
+  assert.deepEqual(await checkCredentialCandidate(candidate, "0.1.12", repositoryRoot), []);
   assert.equal(await candidateForActiveSmoke(repositoryRoot), undefined);
 
   const archived = resolve(repositoryRoot, candidate.inputs.developmentCompose.path);
   await appendFile(archived, "\n# fixture drift\n");
   assert.match(
-    (await checkCredentialCandidate(candidate, repositoryRoot)).join(" "),
+    (await checkCredentialCandidate(candidate, "0.1.12", repositoryRoot)).join(" "),
     /checked inputs/u,
   );
   await rm(archived);
-  await assert.rejects(checkCredentialCandidate(candidate, repositoryRoot), { code: "ENOENT" });
+  await assert.rejects(checkCredentialCandidate(candidate, "0.1.12", repositoryRoot), {
+    code: "ENOENT",
+  });
 });
 
-test("smoke receipts require exact active bytes for the candidate release", async (t) => {
-  const { repositoryRoot, clean } = await qualificationFixture();
+test("0.1.14 smoke receipts require exact active bytes for the candidate release", async (t) => {
+  const { repositoryRoot, clean } = await qualificationFixture("0.1.14");
   t.after(clean);
   await appendFile(
     resolve(repositoryRoot, "deploy/openshell/local/gateway.toml"),
@@ -107,9 +123,16 @@ test("smoke receipts require exact active bytes for the candidate release", asyn
   await assert.rejects(candidateForActiveSmoke(repositoryRoot), /developmentGatewayConfig/u);
 });
 
+test("0.1.14 receipts reject a changed Docker driver build", async (t) => {
+  const { repositoryRoot, clean } = await qualificationFixture("0.1.14");
+  t.after(clean);
+  await appendFile(resolve(repositoryRoot, "deploy/openshell/local/Dockerfile"), "\n# drift\n");
+  await assert.rejects(candidateForActiveSmoke(repositoryRoot), /dockerDriverBuild/u);
+});
+
 test("credential candidate rejects malformed top-level values", async () => {
   for (const value of [null, [], "candidate", 12]) {
-    assert.notDeepEqual(await checkCredentialCandidate(value), []);
+    assert.notDeepEqual(await checkCredentialCandidate(value, "0.1.12"), []);
   }
 });
 
