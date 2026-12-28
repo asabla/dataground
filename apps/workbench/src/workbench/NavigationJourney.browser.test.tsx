@@ -600,18 +600,18 @@ const revisionRoute = (serviceTab?: "overview" | "versions" | "deployments") =>
     ...(serviceTab ? { serviceTab } : {}),
   });
 function revisionFixture(
-  exact: () => unknown = () => ok(linkedRevision),
+  exact: (signal: AbortSignal | undefined) => unknown = () => ok(linkedRevision),
   list: () => unknown = () => ok({ items: [] }),
 ) {
   const source = fixture();
   const baseGet = source.client.GET;
-  source.client.GET = (async (path: string, options: never) => {
+  source.client.GET = (async (path: string, options: { signal?: AbortSignal }) => {
     if (path.endsWith("/{revisionId}")) {
       source.reads.push(path);
-      return exact();
+      return exact(options.signal);
     }
     if (path.endsWith("/revisions")) return list();
-    return baseGet(path as never, options);
+    return baseGet(path as never, options as never);
   }) as DataGroundClient["GET"];
   return source;
 }
@@ -682,15 +682,18 @@ it("keeps a denied or mismatched direct revision out of commands", async () => {
 });
 it("does not restore a late revision after starting a new draft", async () => {
   let finish!: (value: unknown) => void;
-  const source = revisionFixture(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  let signal: AbortSignal | undefined;
+  const source = revisionFixture((request) => {
+    signal = request;
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  });
   window.history.replaceState(null, "", revisionRoute("versions"));
   await render(source.client);
+  expect(signal?.aborted).toBe(false);
   await click("New revision");
+  expect(signal?.aborted).toBe(true);
   await act(async () => finish(ok(linkedRevision)));
   expect(window.location.hash).not.toContain("/revisions/");
   expect(
