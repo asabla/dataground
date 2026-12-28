@@ -121,7 +121,7 @@ func Run(ctx context.Context, config Config) (canaryevidence.Result, error) {
 
 func run(ctx context.Context, config Config, diagnosticImage string) (canaryevidence.Result, error) {
 	if ctx == nil || (diagnosticImage != "" && !candidateImagePattern.MatchString(diagnosticImage)) ||
-		(config.qualification != nil && (config.supervisorCandidateImage != "" || (diagnosticImage != "" && config.qualification.Version != canaryprofile.Release0114))) ||
+		(config.qualification != nil && (config.supervisorCandidateImage != "" || !config.qualification.AllowsWorkload(diagnosticImage))) ||
 		(config.supervisorCandidateImage != "" && (diagnosticImage == "" || !candidateImagePattern.MatchString(config.supervisorCandidateImage))) {
 		return canaryevidence.Result{}, ErrInvalidConfiguration
 	}

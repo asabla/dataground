@@ -48,7 +48,7 @@ func ScanCandidate(ctx context.Context, config Config, tools, image string) (Can
 		return CandidateScan{}, err
 	}
 	profile, _ := canaryprofile.Qualification(canaryprofile.Release0114)
-	profile.ReportVersion = "dataground.dev.openshell-0114-local-scan/v1"
+	profile.ReportVersion = profile.LocalScanVersion
 	config.qualification, config.qualificationTools = &profile, tools
 	result, err := run(ctx, config, image)
 	if err != nil {

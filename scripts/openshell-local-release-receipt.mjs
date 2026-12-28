@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { candidateForActiveSmoke, candidatePath } from "./openshell-credential-candidate.mjs";
+import {
+  candidateForActiveSmoke,
+  qualificationRelease,
+} from "./openshell-credential-candidate.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const workflowPath = ".github/workflows/openshell-local-release.yml";
@@ -39,7 +42,7 @@ export async function createReleaseReceipt(run, repositoryRoot = root) {
     schemaVersion: "dataground.dev.openshell-local-release-smoke-receipt/v1",
     scope: "loopback-development-smoke",
     release: candidate.openShellVersion,
-    candidateSHA256: await digestFile(repositoryRoot, candidatePath(candidate.openShellVersion)),
+    candidateSHA256: qualificationRelease(candidate.openShellVersion).candidateSHA256,
     workflowSHA256: await digestFile(repositoryRoot, workflowPath),
     testSHA256: await digestFile(repositoryRoot, testPath),
     sourceRevision: run.sourceRevision,

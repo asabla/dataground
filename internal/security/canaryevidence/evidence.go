@@ -130,6 +130,14 @@ func runEvidence(ctx context.Context, config Config, now func() time.Time) (Resu
 	if ctx == nil || now == nil {
 		return Result{}, ErrInvalidConfiguration
 	}
+	selected := canaryprofile.QualificationProfile{Identity: canaryprofile.Current()}
+	if config.Qualification != "" {
+		var ok bool
+		selected, ok = canaryprofile.Qualification(config.Qualification)
+		if !ok || !selected.AllowsWorkload(config.DiagnosticImage) {
+			return Result{}, ErrInvalidConfiguration
+		}
+	}
 	if err := validate(config); err != nil {
 		return Result{}, err
 	}
@@ -140,7 +148,7 @@ func runEvidence(ctx context.Context, config Config, now func() time.Time) (Resu
 	finishedAt := now().UTC()
 
 	var outcome error
-	if collectionErr == nil && config.Qualification == canaryprofile.Release0114 {
+	if collectionErr == nil && selected.RequireAllSamples {
 		collectionErr = collection.RequireSamples()
 	}
 	if collectionErr != nil {
@@ -159,11 +167,7 @@ func runEvidence(ctx context.Context, config Config, now func() time.Time) (Resu
 		return Result{}, errors.Join(ErrRunIncomplete, outcome)
 	}
 
-	profileIdentity := canaryprofile.Current()
-	if config.Qualification != "" {
-		profile, _ := canaryprofile.Qualification(config.Qualification)
-		profileIdentity = profile.Identity
-	}
+	profileIdentity := selected.Identity
 	if config.DiagnosticImage != "" {
 		profileIdentity.SandboxImage = config.DiagnosticImage
 	}
@@ -232,11 +236,6 @@ func (result Result) CandidateCollection() (json.RawMessage, error) {
 }
 
 func validate(config Config) error {
-	if config.Qualification != "" {
-		if _, ok := canaryprofile.Qualification(config.Qualification); !ok || (config.DiagnosticImage != "" && config.Qualification != canaryprofile.Release0114) {
-			return ErrInvalidConfiguration
-		}
-	}
 	if (config.DiagnosticImage != "" && !diagnosticImagePattern.MatchString(config.DiagnosticImage)) ||
 		config.Cleanup.Sandbox == nil ||
 		config.Cleanup.ProviderBinding == nil ||
