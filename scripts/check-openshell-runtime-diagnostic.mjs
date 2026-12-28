@@ -41,6 +41,7 @@ const validateSupervisor = ajv.compile(supervisorSchema);
 const validateWorkspace = ajv.compile(workspaceSchema);
 const validateOwnedWorkspace = ajv.compile(ownedWorkspaceSchema);
 const validateQuestions = ajv.compile(questionSchema);
+const validateRelease = ajv.compile(await read("runtime-0114-diagnostic.schema.json"));
 const topology = profile.runtime.conformance.topology;
 if (
   createHash("sha256").update(gatewayTemplate).digest("hex") !== topology.gatewayConfigSHA256 ||
@@ -140,7 +141,33 @@ export function verifyDiagnostic(
   ) {
     failures.push("diagnostic does not match the expected source, image and checked profile");
   }
-  const required = profile.runtime.conformance.requiredChecks;
+  return failures.concat(
+    checkCases(value, profile.runtime.conformance.requiredChecks, {
+      workspace,
+      exported,
+      questioning,
+    }),
+  );
+}
+
+// The release verifier supplies the independently pinned topology and checks
+// the separate scan. Keep the older CLI and diagnostic selectors closed to v9.
+export function checkReleaseCases(value, required) {
+  if (!validateRelease(value)) return ["invalid OpenShell 0.1.14 diagnostic"];
+  return checkCases(value, required, {
+    workspace: true,
+    exported: true,
+    questioning: false,
+    gatewayPrefix: "dg-canary-gateway-",
+  });
+}
+
+function checkCases(
+  value,
+  required,
+  { workspace, exported, questioning, gatewayPrefix = "dg-runtime-gateway-" },
+) {
+  const failures = [];
   if (
     JSON.stringify(value.checks.map((check) => check.name)) !== JSON.stringify(required) ||
     new Set(value.checks.map((check) => check.observationCommitment)).size !== required.length
@@ -222,7 +249,7 @@ export function verifyDiagnostic(
     }
   }
   const prefixes = {
-    gateway: "dg-runtime-gateway-",
+    gateway: gatewayPrefix,
     sandbox: "dg-runtime-sandbox-",
     provider: "dg-runtime-provider-",
     runtime: "dg-runtime-session-",

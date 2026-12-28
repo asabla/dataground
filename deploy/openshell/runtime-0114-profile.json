@@ -1,0 +1,41 @@
+{
+  "profile": "openshell-0114-codex-workspace-export-development/v1",
+  "openShellVersion": "0.1.14",
+  "platform": "linux/amd64",
+  "candidateSHA256": "7ce65f9f9ea393c35bb08a6c3ca76d8f99dd2f6ed2cef068af74f09478401000",
+  "sandboxRuntimeImage": "quay.io/ai-openshell/sandbox@sha256:a8eca740f677d1ca166bb9862a86f903e3f17eb02f83f11c427c78d9e4f9200d",
+  "supervisorManifest": "sha256:5c7c4adf8109e86d4884572830583f01372ba36ecfa5adfdd223e650e885a92f",
+  "supervisorConfig": "sha256:53ed24db85499ab0aa879df4a26aaf3993cc51e10811b5c6dd1f9ffcd9808aed",
+  "tools": {
+    "cliSHA256": "e8f0b6ad0b4fce6d484ef7b9e9e731d41c2618168ea4a24f9599eea6a32f9d73",
+    "dockerDriverSHA256": "85e2cf8816ab508a3069326bab5f161d7686426e9908a05824485170d5304d86",
+    "sandboxRuntimeSHA256": "a44a2b63388450e544ac3e9bb261fb4d4aec3250e6570d789a4fb5724dd10516"
+  },
+  "topology": {
+    "openshellCommit": "7cccb5afd881b06427c0aa0f053f8e429befd348",
+    "gatewayImage": "quay.io/ai-openshell/gateway@sha256:cfb6297d0d09857f8a1677a9c5bc264f49e0a8ed1c4bf01b0eb671aa74fd00d3",
+    "supervisorImage": "quay.io/ai-openshell/supervisor@sha256:bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c",
+    "providerProfileSourceSHA256": "80e0ea5f51b6e33247f3e18f77c1645ab802a92c451ec016add35c794a1061c1",
+    "runtimeVersion": "0.117.0",
+    "gatewayEndpoint": "http://127.0.0.1:8080",
+    "driver": "docker",
+    "composeSHA256": "b48ef96bb2b099fdbd3a6bc9d8366be602acc4d4f0185df5162967de29261654",
+    "gatewayConfigSHA256": "d4b68c57a7e525fe90a03918377c41e486e8a9d99ae9ea8c2b3c0deed6bbb296"
+  },
+  "runtimePolicySHA256": "a1d56c0470c3264c4c37183352d783ebb67911d92ef2eb6ec5f7c76c61f69f39",
+  "runtimeSchemaCanonicalSHA256": "0668eee0081dc5b643ecc7821938ad174f3d532a313a092f387fed3b469876ea",
+  "requiredChecks": [
+    "gateway-ready",
+    "sandbox-ready",
+    "initialize",
+    "turn-success",
+    "turn-failure",
+    "event-normalization",
+    "interrupt",
+    "cancellation",
+    "command-approval",
+    "file-change-approval",
+    "artifact-export",
+    "sandbox-teardown"
+  ]
+}

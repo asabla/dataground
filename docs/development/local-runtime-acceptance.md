@@ -109,6 +109,57 @@ bind this profile separately from source-only publication. Current authority,
 durable cleanup and export records, exclusion of other writers, and retention
 before deletion remain separate requirements. No production certification is granted.
 
+## OpenShell 0.1.14 standalone acceptance
+
+The [v5 verifier](../../deploy/openshell/local-0114-runtime-acceptance.schema.json)
+covers one Linux amd64 configuration with the stock OpenShell supervisor and
+the published Codex workspace-export candidate. It has only been exercised with
+synthetic inputs, ephemeral test keys and simulated registry and GitHub responses.
+There is no live producer for the candidate scan or v9 diagnostic yet. The
+[retained synthetic receipts](openshell-0114-qualification.md#signing-decision)
+cannot authorize this profile. The governed worker continues to reject v5.
+
+Use `prepare-0.1.14` and `verify-0.1.14` with the positional arguments shown
+above for `prepare` and `verify`. The unversioned commands accept only v1–v4.
+Use v5 for all three contracts and the signature prefix
+`DataGround local candidate runtime acceptance v5` followed by a newline and
+the canonical statement. Keep the v4 workspace and native-owner contracts.
+The publication, diagnostic, scan and independently supplied source revision
+must match. Preparation checks successful native workspace, packaging, upload,
+publication and attestation steps in the exact workflow attempt. Both the
+signed configuration and the pulled image must exclude the process-owner
+test fixture label.
+
+The operator must independently review and pin two additional digests in the
+trust document. The statement and diagnostic must match both pins.
+
+- `profileSHA256` covers the exact [release profile](../../deploy/openshell/runtime-0114-profile.json),
+  including the tool digests, policy, gateway template, Compose file and stock
+  supervisor. The verifier checks the [upstream OCI index](../../deploy/openshell/runtime-conformance/0.1.14/supervisor-index.json)
+  and its [Linux amd64 manifest](../../deploy/openshell/runtime-conformance/0.1.14/supervisor-amd64.json)
+  against the pinned image and configuration digests. Preserve their original
+  bytes. Preparation also pulls the supervisor by digest. Trust in that upstream
+  image comes from the operator's release pin. The GitHub signature covers only
+  the Codex image. Omit the v4 supervisor statement and proof files.
+- `credentialScanSHA256` covers the private canonical `credential-scan.json`
+  (64 KiB maximum). Use the 0.1.14 qualification report shape with schema version
+  `dataground.dev.openshell-0114-candidate-scan/v1`, adding `profileSHA256` and
+  `sourceRevision` at the top level. Set `collection.profile.sandboxImage` to
+  the exact published Codex repository and manifest digest. All seven synthetic
+  scans must be nonempty and clear, with confirmed cleanup in a separate run
+  that finishes before workspace preparation. Acceptance expires within 24
+  hours of the scan starting.
+
+Keep the five original private evidence files. Use the canonical
+[v9 diagnostic](../../deploy/openshell/runtime-0114-diagnostic.schema.json)
+for `diagnostic.json`. Its twelve runtime cases, eleven owned sessions, source
+checks, repeated export and cleanup must all pass. The gateway must be removed.
+Derive `renderedGatewaySHA256` by replacing every `__RUN_ID__` in the
+[template](../../deploy/openshell/credential-evidence/0.1.14-qualification/gateway.toml)
+with the diagnostic run ID. The receipt returns that rendered digest under
+`gatewayConfigSHA256`, plus both new pins, the supervisor image and
+`governedWorkerEligible: false`. Production certification remains disabled.
+
 ## Live acceptance verifier test
 
 `scripts/local-runtime-acceptance.live.test.mjs` is an opt-in test of the real v3 and v4 preparation and verification paths. It reads a fresh model-backed diagnostic for the selected profile, both published image proofs, and a separately acquired Sigstore trusted-root snapshot. It checks the completed GitHub workflow attempts, pulls both exact images, verifies their signatures, signs the prepared bytes with an ephemeral in-memory Ed25519 key, and exercises both the library and the worker-facing verification command. It also requires rejection of changed scope, stale generation, revoked acceptance, wrong pins, expiry, signature tampering, and invalid image signature bundles even when the local test signature is valid.
