@@ -163,7 +163,7 @@ func (server *DurableServer) listScopeArtifacts(response http.ResponseWriter, re
 		before = &cursor.CreatedAt
 		id = cursor.ID
 	}
-	page, err := server.repository.ListScopeArtifacts(request.Context(), scope, state, before, id, limit)
+	page, err := server.artifacts.ListScopeArtifacts(request.Context(), scope, state, before, id, limit)
 	if err != nil {
 		writeScopeArtifactListUnavailable(response, request)
 		return

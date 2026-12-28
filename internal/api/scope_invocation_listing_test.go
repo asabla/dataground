@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/asabla/dataground/internal/domain"
+	"github.com/asabla/dataground/internal/persistence"
 )
 
 func TestScopeInvocationCursorBindsStateScopeAndPurpose(t *testing.T) {
@@ -91,7 +92,7 @@ func TestReferenceScopeInvocationsJoinNamesAndExcludeContent(t *testing.T) {
 	request := httptest.NewRequest("GET", "/", nil)
 	request.SetPathValue("isolationDomainId", scope)
 	response := httptest.NewRecorder()
-	(&DurableServer{}).listScopeInvocations(response, request)
+	(&DurableServer{invocations: &persistence.Repository{}}).listScopeInvocations(response, request)
 	if response.Code != 503 || !strings.Contains(response.Body.String(), "INVOCATION_LIST_UNAVAILABLE") {
 		t.Fatalf("database failure: %s", response.Body.String())
 	}

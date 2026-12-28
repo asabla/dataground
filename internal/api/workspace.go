@@ -55,7 +55,7 @@ func (server *DurableServer) createWorkspace(response http.ResponseWriter, reque
 		if !domain.ValidWorkspaceMetadata(input.Name, input.Description) {
 			return encodedResult(invalidField("workspace", "Workspace name or description is invalid."))
 		}
-		return server.repository.CreateWorkspace(request.Context(), commandIdempotency(request, scope, actor, body), persistence.CreateWorkspaceInput{ID: identity.New("wsp"), Name: input.Name, Description: input.Description, ActorID: actor, CorrelationID: correlation})
+		return server.workspaces.CreateWorkspace(request.Context(), commandIdempotency(request, scope, actor, body), persistence.CreateWorkspaceInput{ID: identity.New("wsp"), Name: input.Name, Description: input.Description, ActorID: actor, CorrelationID: correlation})
 	})
 }
 func (server *Server) getWorkspace(response http.ResponseWriter, request *http.Request) {
@@ -79,7 +79,7 @@ func (server *DurableServer) getWorkspace(response http.ResponseWriter, request 
 		writeJSON(response, http.StatusBadRequest, ErrorEnvelope{Error: *problem})
 		return
 	}
-	value, err := server.repository.GetWorkspace(request.Context(), scope, request.PathValue("workspaceId"))
+	value, err := server.workspaces.GetWorkspace(request.Context(), scope, request.PathValue("workspaceId"))
 	if err != nil {
 		var missing *persistence.DomainError
 		if errors.As(err, &missing) && missing.Code == "RESOURCE_NOT_FOUND" {
@@ -174,7 +174,7 @@ func (server *DurableServer) listWorkspaces(response http.ResponseWriter, reques
 		beforeCreatedAt = &createdAt
 		beforeID = cursor.ID
 	}
-	listed, err := server.repository.ListWorkspaces(
+	listed, err := server.workspaces.ListWorkspaces(
 		request.Context(), domainID, beforeCreatedAt, beforeID, limit, search,
 	)
 	if err != nil {

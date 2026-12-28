@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/asabla/dataground/internal/domain"
+	"github.com/asabla/dataground/internal/persistence"
 )
 
 func TestInvocationQuestionCursorBindsVersionScopeAndStableBoundary(t *testing.T) {
@@ -90,7 +91,7 @@ func TestReferenceQuestionDiscoveryDoesNotInventDurableQuestions(t *testing.T) {
 }
 
 func TestQuestionDiscoveryWithholdsDatabaseFailure(t *testing.T) {
-	server := &DurableServer{}
+	server := &DurableServer{invocations: &persistence.Repository{}}
 	request := httptest.NewRequest("GET", "/", nil)
 	request.SetPathValue("isolationDomainId", "iso_00000000000000000001")
 	request.SetPathValue("invocationId", "inv_00000000000000000001")

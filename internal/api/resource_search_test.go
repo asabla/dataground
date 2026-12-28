@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/asabla/dataground/internal/domain"
+	"github.com/asabla/dataground/internal/persistence"
 )
 
 func TestResourceSearchCursorBindsQueryKindScopeAndPurpose(t *testing.T) {
@@ -133,7 +134,7 @@ func TestReferenceResourceSearchFiltersBeforePaginationAndExcludesContent(t *tes
 	request := httptest.NewRequest("GET", "/?q=research", nil)
 	request.SetPathValue("isolationDomainId", scope)
 	response := httptest.NewRecorder()
-	(&DurableServer{}).searchResources(response, request)
+	(&DurableServer{discovery: &persistence.Repository{}}).searchResources(response, request)
 	if response.Code != 503 || !strings.Contains(response.Body.String(), "RESOURCE_SEARCH_UNAVAILABLE") || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("unsafe unavailable response", response.Body.String())
 	}

@@ -153,7 +153,7 @@ func (server *DurableServer) listInvocationApprovals(response http.ResponseWrite
 		beforeCreatedAt = &cursor.CreatedAt
 		beforeID = cursor.ID
 	}
-	listed, err := server.repository.ListInvocationApprovals(request.Context(), domainID, invocationID, beforeCreatedAt, beforeID, limit)
+	listed, err := server.invocations.ListInvocationApprovals(request.Context(), domainID, invocationID, beforeCreatedAt, beforeID, limit)
 	if err != nil {
 		var problem *persistence.DomainError
 		if errors.As(err, &problem) && problem.Code == "RESOURCE_NOT_FOUND" {

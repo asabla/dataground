@@ -184,7 +184,7 @@ func (server *DurableServer) searchResources(response http.ResponseWriter, reque
 		before = &cursor.CreatedAt
 		id = cursor.ID
 	}
-	page, err := server.repository.SearchResources(request.Context(), scope, q, kind, before, id, limit)
+	page, err := server.discovery.SearchResources(request.Context(), scope, q, kind, before, id, limit)
 	if err != nil {
 		writeResourceSearchUnavailable(response, request)
 		return

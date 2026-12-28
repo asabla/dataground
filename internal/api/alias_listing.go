@@ -156,7 +156,7 @@ func (server *DurableServer) listServiceAliases(response http.ResponseWriter, re
 	if cursor != nil {
 		afterName = cursor.Name
 	}
-	listed, err := server.repository.ListServiceAliases(request.Context(), domainID, serviceID, afterName, limit)
+	listed, err := server.services.ListServiceAliases(request.Context(), domainID, serviceID, afterName, limit)
 	if err != nil {
 		var problem *persistence.DomainError
 		if errors.As(err, &problem) && problem.Code == "RESOURCE_NOT_FOUND" {
