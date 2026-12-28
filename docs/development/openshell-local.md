@@ -115,11 +115,11 @@ from a clean checkout of that revision. For later review, retain the exact
 receipt and the verified run URL, attempt, commit and receipt digest in the
 release's review record before the download expires.
 
-Classify archived inputs as pending qualification and a reviewed receipt as
-loopback development smoke evidence. Acceptance requires a dedicated run-owned
-topology, a release-specific verifier, complete synthetic-only live coverage,
-confirmed cleanup and reviewed provenance. The accepted 0.0.86 v3 record
-continues to govern its existing eligibility.
+A reviewed smoke receipt records loopback development coverage. The separate
+0.1.12 qualification workflow scans the full synthetic credential surface,
+checks cleanup and uploads a release-specific receipt for independent
+acceptance review. The accepted 0.0.86 v3 record continues to govern its
+existing eligibility.
 
 See the [0.1.12 qualification gates](openshell-qualification.md) for the current smoke evidence, exact acceptance prerequisites, and cutover checks.
 

@@ -1,0 +1,154 @@
+name: OpenShell 0.1.12 synthetic qualification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/openshell-0112-qualification.yml"
+      - "cmd/dataground-openshell-canary/**"
+      - "deploy/openshell/credential-evidence/**"
+      - "deploy/openshell/*credential*.json"
+      - "deploy/openshell/development-profile.json"
+      - "internal/execution/**"
+      - "internal/runtime/codex/**"
+      - "internal/security/canary*/**"
+      - "scripts/*openshell*qualification*.mjs"
+      - "scripts/*openshell-credential*.mjs"
+      - ".go-version"
+      - ".nvmrc"
+      - "go.mod"
+      - "go.sum"
+      - "package.json"
+      - "pnpm-lock.yaml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/openshell-0112-qualification.yml"
+      - "cmd/dataground-openshell-canary/**"
+      - "deploy/openshell/credential-evidence/**"
+      - "deploy/openshell/*credential*.json"
+      - "deploy/openshell/development-profile.json"
+      - "internal/execution/**"
+      - "internal/runtime/codex/**"
+      - "internal/security/canary*/**"
+      - "scripts/*openshell*qualification*.mjs"
+      - "scripts/*openshell-credential*.mjs"
+      - ".go-version"
+      - ".nvmrc"
+      - "go.mod"
+      - "go.sum"
+      - "package.json"
+      - "pnpm-lock.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openshell-0112-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  synthetic-credential-qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: .go-version
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 11.15.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Extract checksum-verified OpenShell 0.1.12 CLI
+        run: |
+          umask 077
+          QUALIFICATION_ROOT="$RUNNER_TEMP/openshell-0112-qualification"
+          install -d -m 0700 "$QUALIFICATION_ROOT/cli"
+          archive=deploy/openshell/credential-evidence/0.1.12-inputs/local/release.json
+          printf '16514493d337562f6ba8c6b38169328a6bb71c771e96aabb329293d75a22d4fa  %s\n' "$archive" \
+            | sha256sum --check --strict -
+          url=$(jq -er '.releaseBaseURL + "/v" + .version + "/" + .packages.amd64.name' "$archive")
+          digest=$(jq -er '.packages.amd64.sha256' "$archive")
+          package="$QUALIFICATION_ROOT/openshell.deb"
+          curl --fail --location --silent --show-error --retry 3 --max-redirs 5 \
+            --proto '=https' --tlsv1.2 "$url" --output "$package"
+          printf '%s  %s\n' "$digest" "$package" | sha256sum --check --strict -
+          dpkg-deb --extract "$package" "$QUALIFICATION_ROOT/cli"
+          "$QUALIFICATION_ROOT/cli/usr/bin/openshell" --version | grep -Fx 'openshell 0.1.12'
+
+      - name: Produce and verify live synthetic evidence
+        run: |
+          umask 077
+          QUALIFICATION_ROOT="$RUNNER_TEMP/openshell-0112-qualification"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          install -d -m 0700 "$QUALIFICATION_ROOT/work"
+          timeout 20m go run ./cmd/dataground-openshell-canary \
+            --qualify-0.1.12 \
+            --openshell-binary "$QUALIFICATION_ROOT/cli/usr/bin/openshell" \
+            --workspace-root "$QUALIFICATION_ROOT/work" > "$QUALIFICATION_ROOT/report.json"
+          node scripts/check-openshell-0112-qualification.mjs --record \
+            "$QUALIFICATION_ROOT/report.json" "$QUALIFICATION_ROOT/receipt.json"
+          digest=$(sha256sum "$QUALIFICATION_ROOT/receipt.json" | cut -d ' ' -f1)
+          printf "Verified synthetic qualification receipt SHA-256 \x60%s\x60.\n" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Require complete resource removal
+        if: always()
+        run: |
+          for label in com.docker.compose.project openshell.sandbox_namespace; do
+            containers=$(docker ps --all --filter "label=$label" --format "{{.Label \"$label\"}}")
+            volumes=$(docker volume ls --filter "label=$label" --format "{{.Label \"$label\"}}")
+            if grep -Eq '^dg_canary_|^dg-canary-' <<< "$containers"$'\n'"$volumes"; then
+              echo "Qualification Docker resources remain."
+              exit 1
+            fi
+          done
+
+          workspace="$RUNNER_TEMP/openshell-0112-qualification/work"
+          test ! -L "$workspace"
+          if [ -d "$workspace" ]; then
+            remaining=$(find "$workspace" -mindepth 1 -maxdepth 1 ! -name .policy -print -quit)
+            test -z "$remaining"
+          fi
+          policy="$workspace/.policy"
+          test ! -L "$policy"
+          if [ -d "$policy" ]; then
+            remaining=$(find "$policy" -mindepth 1 ! -name .dataground-policy-workspace.lock -print -quit)
+            test -z "$remaining"
+          fi
+          lock="$policy/.dataground-policy-workspace.lock"
+          test ! -L "$lock"
+          if [ -e "$lock" ]; then
+            test -f "$lock"
+            test "$(stat --format '%u:%a:%s' "$lock")" = "$(id -u):600:0"
+          fi
+
+      - name: Upload verified qualification receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openshell-0112-synthetic-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/openshell-0112-qualification/receipt.json
+          if-no-files-found: error
+          retention-days: 30

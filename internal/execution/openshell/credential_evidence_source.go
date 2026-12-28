@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/asabla/dataground/internal/execution"
@@ -15,7 +16,36 @@ import (
 )
 
 const (
-	credentialEvidenceOpenShellVersion  = "0.0.86"
+	credentialEvidenceOpenShellVersion = "0.0.86"
+	qualificationProcProgram           = `"use strict";
+const fs = require("node:fs");
+const filename = "__PROC_FILE__";
+const transient = new Set(["EACCES", "EPERM", "ENOENT", "ESRCH"]);
+
+function scan(file, required) {
+	let contents;
+	try {
+		contents = fs.readFileSync(file);
+	} catch (error) {
+		if (!required && transient.has(error.code)) return;
+		throw error;
+	}
+	try {
+		let offset = 0;
+		while (offset < contents.length) {
+			offset += fs.writeSync(1, contents, offset, contents.length - offset);
+		}
+	} finally {
+		contents.fill(0);
+	}
+}
+
+scan("/proc/self/" + filename, true);
+for (const pid of fs.readdirSync("/proc")) {
+	if (/^[1-9][0-9]*$/.test(pid) && Number(pid) !== process.pid) {
+		scan("/proc/" + pid + "/" + filename, false);
+	}
+}`
 	credentialEvidenceFilesystemProgram = `"use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -205,6 +235,26 @@ func (provider *Provider) NewCredentialEvidenceSources(
 	ctx context.Context,
 	config CredentialEvidenceSourceConfig,
 ) (*CredentialEvidenceSources, error) {
+	return provider.newCredentialEvidenceSources(ctx, config, credentialEvidenceOpenShellVersion)
+}
+
+// NewQualificationCredentialEvidenceSources selects the exact 0.1.12 CLI
+// boundary without broadening the historical evidence source constructor.
+func (provider *Provider) NewQualificationCredentialEvidenceSources(
+	ctx context.Context,
+	config CredentialEvidenceSourceConfig,
+) (*CredentialEvidenceSources, error) {
+	if config.Stream == nil {
+		config.Stream = ExecEvidenceStreamRunner{Environment: []string{}}
+	}
+	return provider.newCredentialEvidenceSources(ctx, config, WorkspaceCLIVersion)
+}
+
+func (provider *Provider) newCredentialEvidenceSources(
+	ctx context.Context,
+	config CredentialEvidenceSourceConfig,
+	version string,
+) (*CredentialEvidenceSources, error) {
 	if provider == nil ||
 		ctx == nil ||
 		!evidenceRunIDPattern.MatchString(config.RunID) ||
@@ -232,7 +282,7 @@ func (provider *Provider) NewCredentialEvidenceSources(
 		entry.SandboxName == "" ||
 		gateway.Gateway.ID != entry.Execution.GatewayID ||
 		gateway.Endpoint == "" ||
-		provider.expected != credentialEvidenceOpenShellVersion {
+		provider.expected != version {
 		return nil, ErrCredentialEvidenceSource
 	}
 	if err := provider.Check(ctx); err != nil {
@@ -332,17 +382,18 @@ func (sources *CredentialEvidenceSources) open(
 		return nil, ErrCredentialEvidenceSource
 	}
 
-	command := credentialEvidenceCommand(surface)
-	args := state.provider.gatewayArgs(
-		state.target.endpoint,
-		append(
-			[]string{
-				"sandbox", "exec", "--name", state.target.sandboxName,
-				"--no-tty", "--",
-			},
-			command...,
-		)...,
-	)
+	command := []string{"sandbox", "exec", "--name", state.target.sandboxName, "--no-tty"}
+	probe := credentialEvidenceCommand(surface)
+	if state.provider.expected == WorkspaceCLIVersion {
+		if _, err := state.provider.getWorkspaceSandbox(ctx, gateway.Endpoint, entry, true); err != nil {
+			state.finishOpen(true)
+			return nil, ErrCredentialEvidenceSource
+		}
+		command = append(command, "--no-login-shell", "--timeout", "120")
+		probe = qualificationProbe(surface, probe)
+	}
+	args := state.provider.gatewayArgs(state.target.endpoint,
+		append(append(command, "--"), probe...)...)
 	stream, openErr := state.runner.Open(ctx, state.target.binary, args...)
 	if openErr != nil || isNilEvidenceValue(stream) {
 		if !isNilEvidenceValue(stream) {
@@ -352,6 +403,19 @@ func (sources *CredentialEvidenceSources) open(
 		return nil, ErrCredentialEvidenceSource
 	}
 	return &credentialEvidenceStream{source: stream, state: state}, nil
+}
+
+func qualificationProbe(surface string, defaultProbe []string) []string {
+	var file string
+	switch surface {
+	case "sandbox-process":
+		file = "cmdline"
+	case "sandbox-environment":
+		file = "environ"
+	default:
+		return defaultProbe
+	}
+	return []string{"node", "-e", strings.Replace(qualificationProcProgram, "__PROC_FILE__", file, 1)}
 }
 
 func (state *credentialEvidenceSourceState) finishOpen(failed bool) {
@@ -418,9 +482,11 @@ func (CredentialEvidenceSources) MarshalJSON() ([]byte, error) {
 // ExecEvidenceStreamRunner invokes the pinned OpenShell CLI without a shell and
 // exposes only stdout. The stream reports any non-zero or interrupted command
 // as the package's sanitized source error when it is closed.
-type ExecEvidenceStreamRunner struct{}
+type ExecEvidenceStreamRunner struct {
+	Environment []string
+}
 
-func (ExecEvidenceStreamRunner) Open(
+func (runner ExecEvidenceStreamRunner) Open(
 	ctx context.Context,
 	binary string,
 	args ...string,
@@ -430,6 +496,9 @@ func (ExecEvidenceStreamRunner) Open(
 	}
 	commandContext, cancel := context.WithCancel(ctx)
 	command := exec.CommandContext(commandContext, binary, args...)
+	if runner.Environment != nil {
+		command.Env = append([]string{}, runner.Environment...)
+	}
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		cancel()

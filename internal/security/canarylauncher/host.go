@@ -63,15 +63,17 @@ func (execCommandRunner) Run(
 }
 
 type composeHost struct {
-	mu          sync.Mutex
-	runner      commandRunner
-	binary      string
-	composeFile string
-	project     string
-	environment []string
-	wait        func(context.Context) error
-	active      bool
-	removed     bool
+	mu               sync.Mutex
+	runner           commandRunner
+	binary           string
+	composeFile      string
+	gatewayImage     string
+	sandboxNamespace string
+	project          string
+	environment      []string
+	wait             func(context.Context) error
+	active           bool
+	removed          bool
 }
 
 func newComposeHost(
@@ -102,10 +104,11 @@ func newComposeHost(
 		return nil, ErrInvalidConfiguration
 	}
 	return &composeHost{
-		runner:      runner,
-		binary:      dockerBinary,
-		composeFile: composeFile,
-		project:     "dg_canary_" + runID,
+		runner:       runner,
+		binary:       dockerBinary,
+		composeFile:  composeFile,
+		gatewayImage: canaryprofile.GatewayImage,
+		project:      "dg_canary_" + runID,
 		environment: dockerEnvironment(
 			runID,
 			names,
@@ -175,7 +178,7 @@ func (host *composeHost) Start(ctx context.Context) (string, error) {
 		"{{.Id}}", "{{.Config.Image}}", "{{.HostConfig.NetworkMode}}", "{{.State.Running}}", "{{.State.Paused}}", "{{json .Config.Cmd}}",
 	}, "\n"), containerID)
 	defer clear(inspection)
-	if err != nil || !validGatewayCommandInspection(inspection, containerID) {
+	if err != nil || !validGatewayCommandInspection(inspection, containerID, host.gatewayImage) {
 		return "", ErrLaunch
 	}
 	return containerID, nil
@@ -183,11 +186,11 @@ func (host *composeHost) Start(ctx context.Context) (string, error) {
 
 // The image's default command overrides the TOML listener address. Evidence
 // requires the explicit command observed on this exact running container.
-func validGatewayCommandInspection(output []byte, containerID string) bool {
+func validGatewayCommandInspection(output []byte, containerID, image string) bool {
 	if len(output) == 0 || len(output) > maxCommandOutputBytes || !containerIDPattern.MatchString(containerID) {
 		return false
 	}
-	expected := strings.Join([]string{containerID, canaryprofile.GatewayImage, "host", "true", "false", `["--config","/etc/openshell/gateway.toml"]`}, "\n")
+	expected := strings.Join([]string{containerID, image, "host", "true", "false", `["--config","/etc/openshell/gateway.toml"]`}, "\n")
 	return strings.TrimSuffix(string(output), "\n") == expected
 }
 
@@ -248,6 +251,23 @@ func (host *composeHost) Stop(ctx context.Context) error {
 	clear(volumes)
 	if containerErr != nil || volumeErr != nil || containersRemain || volumesRemain {
 		return ErrLaunch
+	}
+	if host.sandboxNamespace != "" {
+		label := "label=openshell.sandbox_namespace=" + host.sandboxNamespace
+		sandboxes, err := host.runner.Run(ctx, host.environment, host.binary,
+			"ps", "--all", "--quiet", "--filter", label)
+		remain := strings.TrimSpace(string(sandboxes)) != ""
+		clear(sandboxes)
+		if err != nil || remain {
+			return ErrLaunch
+		}
+		volumes, err := host.runner.Run(ctx, host.environment, host.binary,
+			"volume", "ls", "--quiet", "--filter", label)
+		remain = strings.TrimSpace(string(volumes)) != ""
+		clear(volumes)
+		if err != nil || remain {
+			return ErrLaunch
+		}
 	}
 	host.mu.Lock()
 	host.active = false

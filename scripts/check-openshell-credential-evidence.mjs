@@ -58,7 +58,11 @@ const workspaceNameTemplate =
 const providerNameTemplate =
   profile.providerProfileEvidence.contract.evidenceRun.providerCleanup.name;
 
-function verifyEvidence(evidence) {
+export function verifyEvidence(evidence) {
+  return verifyCollection(evidence, expectedProfile);
+}
+
+export function verifyCollection(evidence, requiredProfile) {
   const failures = [];
 
   if (!validateSchema(evidence)) {
@@ -69,7 +73,7 @@ function verifyEvidence(evidence) {
   }
 
   if (
-    Object.entries(expectedProfile).some(
+    Object.entries(requiredProfile).some(
       ([field, expected]) => evidence.profile[field] !== expected,
     )
   ) {
@@ -167,7 +171,7 @@ function verifyEvidence(evidence) {
   return failures;
 }
 
-function representativeEvidence() {
+export function representativeEvidence() {
   return {
     schemaVersion: "dataground.dev.openshell-credential-non-exposure-evidence/v3",
     profile: structuredClone(expectedProfile),
@@ -544,22 +548,24 @@ async function readJSON(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-const argument = process.argv[2];
-if (argument === "--self-test") {
-  runSelfTest();
-  console.log("OpenShell credential evidence verifier is internally consistent.");
-} else if (argument) {
-  const evidence = await readJSON(resolve(process.cwd(), argument));
-  const failures = verifyEvidence(evidence);
-  if (failures.length > 0) {
-    console.error(failures.map((failure) => `- ${failure}`).join("\n"));
-    process.exitCode = 1;
+if (import.meta.main) {
+  const argument = process.argv[2];
+  if (argument === "--self-test") {
+    runSelfTest();
+    console.log("OpenShell credential evidence verifier is internally consistent.");
+  } else if (argument) {
+    const evidence = await readJSON(resolve(process.cwd(), argument));
+    const failures = verifyEvidence(evidence);
+    if (failures.length > 0) {
+      console.error(failures.map((failure) => `- ${failure}`).join("\n"));
+      process.exitCode = 1;
+    } else {
+      console.log("OpenShell credential non-exposure evidence is valid.");
+    }
   } else {
-    console.log("OpenShell credential non-exposure evidence is valid.");
+    console.error(
+      "usage: node scripts/check-openshell-credential-evidence.mjs <evidence.json> | --self-test",
+    );
+    process.exitCode = 2;
   }
-} else {
-  console.error(
-    "usage: node scripts/check-openshell-credential-evidence.mjs <evidence.json> | --self-test",
-  );
-  process.exitCode = 2;
 }

@@ -63,6 +63,7 @@ func NamesForRun(runID string) (ResourceNames, error) {
 // to compose identities from different runs or gateways.
 type Config struct {
 	DiagnosticImage string
+	Qualification   bool
 	RunID           string
 	Provider        *openshell.Provider
 	Provisioned     *canaryprovider.Provisioned
@@ -178,6 +179,7 @@ func New(config Config) (*Harness, error) {
 	harness := &Harness{state: &state{
 		config: canaryevidence.Config{
 			DiagnosticImage:  config.DiagnosticImage,
+			Qualification:    config.Qualification,
 			RunID:            config.RunID,
 			CanaryCommitment: commitment,
 			Resources: canaryevidence.Resources{
