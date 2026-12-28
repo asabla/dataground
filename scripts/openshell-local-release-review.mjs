@@ -20,7 +20,7 @@ function validAttempt(value) {
 
 // GitHub metadata must be retrieved independently of the receipt being reviewed.
 // PR runs deliberately cannot become the reviewed main-branch reference.
-export function reviewedReleaseRun(run, jobs, runID, attempt, sourceRevision) {
+export function requireMainAttempt(run, path, runID, attempt, sourceRevision) {
   if (
     !validRunID(runID) ||
     !validAttempt(attempt) ||
@@ -30,40 +30,51 @@ export function reviewedReleaseRun(run, jobs, runID, attempt, sourceRevision) {
     String(run?.run_attempt) !== attempt ||
     run?.repository?.full_name !== repository ||
     run?.head_repository?.full_name !== repository ||
-    run?.path !== workflow ||
+    run?.path !== path ||
     run?.event !== "push" ||
     run?.head_branch !== "main" ||
     run?.head_sha !== sourceRevision ||
     run?.status !== "completed" ||
     run?.conclusion !== "success"
   ) {
-    throw new Error(
-      "local release review requires a successful exact main-branch workflow attempt",
-    );
+    throw new Error("review requires a successful exact main-branch workflow attempt");
   }
+}
 
+export function requireSuccessfulSteps(job, names) {
+  if (
+    job?.status !== "completed" ||
+    job.conclusion !== "success" ||
+    !Array.isArray(job.steps) ||
+    !names.every((name) => {
+      const matches = job.steps.filter((step) => step.name === name);
+      return (
+        matches.length === 1 &&
+        matches[0].status === "completed" &&
+        matches[0].conclusion === "success"
+      );
+    })
+  ) {
+    throw new Error("review requires unique, successful workflow steps");
+  }
+}
+
+export function reviewedReleaseRun(run, jobs, runID, attempt, sourceRevision) {
+  requireMainAttempt(run, workflow, runID, attempt, sourceRevision);
   const job = jobs?.jobs?.length === 1 && jobs.total_count === 1 ? jobs.jobs[0] : null;
   if (
     job?.name !== "local-release" ||
     String(job.run_id) !== runID ||
     String(job.run_attempt) !== attempt ||
-    job.status !== "completed" ||
-    job.conclusion !== "success" ||
-    !Array.isArray(job.steps) ||
-    ![
-      "Exercise the checked release with synthetic credentials",
-      "Record successful local release smoke",
-      "Upload local release smoke receipt",
-    ].every(
-      (name) =>
-        job.steps.filter(
-          (step) =>
-            step.name === name && step.status === "completed" && step.conclusion === "success",
-        ).length === 1,
-    )
+    job.head_sha !== sourceRevision
   ) {
     throw new Error("local release review requires the exact completed smoke and publication job");
   }
+  requireSuccessfulSteps(job, [
+    "Exercise the checked release with synthetic credentials",
+    "Record successful local release smoke",
+    "Upload local release smoke receipt",
+  ]);
   return { sourceRevision, runID, attempt, event: "push" };
 }
 
@@ -76,7 +87,7 @@ async function command(program, args) {
   return stdout;
 }
 
-async function githubJSON(path) {
+export async function githubJSON(path) {
   return JSON.parse(await command("gh", ["api", path]));
 }
 

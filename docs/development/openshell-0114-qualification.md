@@ -66,3 +66,32 @@ The test installs synthetic source twice, refuses a different archive and a fore
 To repeat the test on a disposable Linux amd64 Docker host, use the workflow's build step from the same checkout. With the resulting local image ID, free loopback ports 8080 and 8081 and the repository toolchain, run `bash scripts/openshell-0114-native-workspace.sh "$candidate_image"`. A skipped Go test fails the fixture.
 
 This test submits no model turns. It exercises the experimental Codex image with the stock 0.1.14 supervisor. The [signed runtime and workspace acceptance profiles](local-runtime-acceptance.md) still require independent image verification, model-backed diagnostics and reviewer approval. The credential receipt above covers its original workload only.
+
+## Evidence for independent review at 69137f9a
+
+**Pending independent review.** All three jobs below ran on the same [main revision](https://github.com/asabla/dataground/commit/69137f9a3cd88d676c91f5cd1a095fe9467d087b) after the native test landed. The earlier credential receipt above belongs to a different revision. Use the records below together when reviewing this revision.
+
+| Evidence | Attempt 1 | Result |
+| --- | --- | --- |
+| [Local smoke](../../deploy/openshell/evidence/0.1.14-69137f9a/smoke.json) | [52326171935](https://github.com/asabla/dataground/actions/runs/52326171935/job/161833149291) | Local lifecycle, strict policy, synthetic environment check, app-server initialization and cleanup passed. |
+| [Credential qualification](../../deploy/openshell/evidence/0.1.14-69137f9a/receipt.json) | [52326171934](https://github.com/asabla/dataground/actions/runs/52326171934/job/161833149369) | Seven nonempty scans covered 37,494 bytes with zero matches. The launcher removed all four resources and the workflow found no residue. |
+| Native compatibility | [52326171974](https://github.com/asabla/dataground/actions/runs/52326171974/job/161833150181) | The 0.1.14 step confirmed restricted commands, workspace replay and scope checks, native owner shutdown and identical repeated binary exports. Publication was skipped. |
+
+The credential scan used the stock workload. The Linux amd64 native job built the experimental Codex candidate `sha256:cf6bc507cb5801cf9baeb65cbaa476f6e48d56863082bbfa676f01c70b09a37b` and ran the 0.1.14 checks on its disposable test layer `sha256:03e68f40f74de99c5c731982967d567108c5a05b7fe0bbc51be16e3fde80be48`. Neither local image ID is a signed publication digest. Credential coverage for the stock workload does not transfer to the test layer.
+
+### Reproduce the review
+
+1. Run `node scripts/openshell-0114-review.mjs` with repository dependencies and GitHub CLI access to Actions. It verifies the retained receipt digests and qualification contract, then reads the three pinned attempts and checks their repository, main revision, job identities and required steps. The offline receipt checks also run in `node --test scripts/openshell-0114-review.test.mjs`. Online checks fail if GitHub no longer serves an attempt.
+2. Independently compare the archive digests with GitHub artifact metadata and the receipt digests with the job summaries. While available, download the archives and compare the extracted files byte for byte with the retained receipts. The command above does not download the archives or interpret job logs.
+3. Inspect the native job's 0.1.14 step for the source and image IDs above, the passing `TestOpenShell0114NativeWorkspace` and gateway removal. Record the reviewer's decision, scope, revision and attempts in a separate review. Keep any missing evidence explicit.
+
+| Original artifact | Archive SHA-256 | Receipt SHA-256 |
+| --- | --- | --- |
+| [Smoke](https://github.com/asabla/dataground/actions/runs/52326171935/artifacts/18062693726) | `ffae773478adbbf3d38b40d798bf5cda5ba1040fa283f73e4d100b87efe1a332` | `cdccb507bcbe324c616152b21b0e490e310a263df2a60523abc564b316c98b51` |
+| [Qualification](https://github.com/asabla/dataground/actions/runs/52326171934/artifacts/18061154736) | `f12b64dc5dc14d9eb63ac7255cda2e079d5ef0a206ad4cd096792417c70a5749` | `46321513ca95a387071193104c5c804e453f471209d9169def0f4350f43f2d84` |
+
+### Signing decision
+
+**No 0.1.14 runtime acceptance can be issued from these inputs.** The [owned workspace v4 verifier](local-runtime-acceptance.md#owned-runtime-and-change-export-acceptance) binds the [checked 0.0.86 profile](../../deploy/openshell/development-profile.json), independently verified ARM64 publications and a fresh model-backed v7 diagnostic. It also requires operator-pinned trust and an authorized reviewer's signature for one service revision. The synthetic receipts cannot replace the diagnostic, and the historical ARM64 diagnostics are outside the 24-hour window.
+
+A 0.1.14 cutover needs a separately reviewed release-specific acceptance profile and matching image proofs before collecting a fresh diagnostic. Keep the existing worker pin until independent acceptance, governed lifecycle verification and rollback review are complete.
