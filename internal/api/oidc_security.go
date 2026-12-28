@@ -123,10 +123,10 @@ func NewDurableOIDCDPoPAssembly(
 		config.Repository,
 		auditedAuthenticator,
 		auditedAuthorizer,
-		binder,
-		config.RateLimiter,
-		dispatchTarget,
-		config.PublicationTarget,
+		durableHandlerOptions{
+			binder: binder, rateLimiter: config.RateLimiter,
+			dispatchTarget: dispatchTarget, publicationTarget: config.PublicationTarget,
+		},
 	)
 	if err != nil {
 		return nil, err
