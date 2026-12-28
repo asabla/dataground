@@ -46,6 +46,8 @@ Prefer focused changes that solve the underlying problem and leave clear extensi
 
 Use prose by default in documentation, comments, commit messages, and pull request descriptions. Use lists when they communicate a real sequence or exact set more clearly than prose. Comments should explain invariants, tradeoffs, or non-obvious reasoning instead of restating code.
 
+Keep an operation beside its error handling and give each extracted function a meaningful responsibility. Review evaluation order, resource ownership, units, and the behavior of failure paths when moving code. See [code intent and readability](docs/development/code-intent.md) for what the pinned checks enforce and what reviewers verify.
+
 Write pull request descriptions as direct, concise prose for human reviewers. Explain why the change is needed and call out pivotal decisions or reviewer caveats. Do not narrate the diff, include iteration scores, or add template headings that merely label obvious paragraphs. Let configured checks report routine verification; state limitations plainly when checks do not yet exist.
 
 Follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) for commit headers: `<type>[optional scope][!]: <description>`. Use a stable scope only when it adds useful context, write concise lower-case imperative descriptions without a trailing period, and document breaking changes in a `BREAKING CHANGE:` footer.
