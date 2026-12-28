@@ -487,6 +487,12 @@ const connectionPresentations: Record<
   },
 };
 
+const emptyTimelineMessages: Record<TimelineConnectionState, string | undefined> = {
+  current: "The invocation journal currently contains no events.",
+  degraded: undefined,
+  loading: "No events have been loaded yet.",
+};
+
 export function EventTimeline({
   compact = false,
   onInspectEvent,
@@ -512,6 +518,11 @@ export function EventTimeline({
           tone: "active" as const,
         }
       : connectionPresentations[connectionState];
+  const connectionMessage =
+    connectionState === "degraded" && events.length === 0
+      ? "Event history is unavailable."
+      : connection.message;
+  const emptyMessage = emptyTimelineMessages[connectionState];
   const cursor = events.at(-1)?.sequence ?? 0;
 
   const scopeDetails = (
@@ -554,7 +565,7 @@ export function EventTimeline({
       )}
 
       <p aria-live="polite" className="dg-event-timeline__connection">
-        {connection.message}
+        {connectionMessage}
       </p>
 
       {error && (
@@ -591,11 +602,7 @@ export function EventTimeline({
       )}
 
       {events.length === 0 ? (
-        <p className="dg-event-timeline__empty">
-          {connectionState === "loading"
-            ? "No events have been loaded yet."
-            : "The invocation journal currently contains no events."}
-        </p>
+        emptyMessage && <p className="dg-event-timeline__empty">{emptyMessage}</p>
       ) : compact ? (
         <DataTable
           label="Run activity events"

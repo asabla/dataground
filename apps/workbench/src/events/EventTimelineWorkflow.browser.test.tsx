@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 import type { DataGroundClient } from "../contracts/client";
 import { EventTimelineWorkflow } from "./EventTimelineWorkflow";
 
@@ -75,6 +76,32 @@ async function click(label: string, twice = false) {
     if (twice) button?.click();
   });
 }
+
+it("reports an unavailable first replay until keyboard retry confirms an empty journal", async () => {
+  const transport = source();
+  await act(async () =>
+    root.render(<EventTimelineWorkflow client={transport.client} reference={reference} />),
+  );
+  await transport.fail(0);
+  expect(host.querySelector('[aria-live="polite"]')?.textContent).toBe(
+    "Event history is unavailable.",
+  );
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Replay temporarily unavailable.",
+  );
+  expect(host.textContent).not.toContain("contains no events");
+
+  const retry = host.querySelector<HTMLButtonElement>("button");
+  expect(retry?.textContent).toBe("Retry replay");
+  await act(async () => retry?.focus());
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(transport.reads.map((read) => read.cursor)).toEqual([0, 0]);
+  expect(document.activeElement).toBe(retry);
+  await transport.finish(1, "", false);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain("The invocation journal currently contains no events.");
+  expect(document.activeElement).toBe(retry);
+});
 
 it("replays more than 500 records in bounded pages, retries the confirmed cursor, and prevents duplicate reads", async () => {
   const transport = source();
