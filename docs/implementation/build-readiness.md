@@ -71,6 +71,8 @@ Score protocol conformance, namespace/table operations, optimistic concurrency, 
 
 The selected product is replaceable; the conformance fixture is the durable asset.
 
+The [notebook and governed data milestones](notebook-data-readiness.md) connect these selection prerequisites to the required contracts, deterministic cases, and live acceptance.
+
 ## Deployment inputs required before production approval
 
 - isolation profile: Trusted installation, Team-isolated, or Hostile multi-tenant;
