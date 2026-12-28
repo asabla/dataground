@@ -5,7 +5,7 @@ import { userEvent } from "vitest/browser";
 import type { DataGroundClient } from "../contracts/client";
 import { InvocationHistoryWorkflow } from "../invocations/InvocationHistoryWorkflow";
 import type { InvocationQuestionReference } from "./client";
-import { pendingQuestion } from "./fixtures";
+import { pendingQuestion, questionFixtureTime, questionSummary } from "./fixtures";
 import { QuestionDiscoveryWorkflow } from "./QuestionDiscoveryWorkflow";
 import { QuestionWorkflow } from "./QuestionWorkflow";
 
@@ -16,23 +16,14 @@ const reference = {
 const firstID = "qst_00000000000000000001",
   secondID = "qst_00000000000000000002";
 function question(id = firstID) {
-  const now = new Date().toISOString();
-  return {
-    schemaVersion: "dataground.invocation-question-summary/v1",
-    id,
-    ...reference,
-    state: "pending",
-    version: 1,
-    createdAt: now,
-    updatedAt: now,
-    expiresAt: new Date(Date.now() + 60_000).toISOString(),
-  };
+  return { ...questionSummary(pendingQuestion()), id, ...reference };
 }
 function response(data: unknown) {
   return { data, response: new Response(null, { status: 200 }) };
 }
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(questionFixtureTime);
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;

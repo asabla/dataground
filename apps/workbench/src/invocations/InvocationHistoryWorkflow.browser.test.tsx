@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import type { DataGroundClient } from "../contracts/client";
-import { pendingQuestion } from "../questions/fixtures";
+import { pendingQuestion, questionFixtureTime, questionSummary } from "../questions/fixtures";
 import { InvocationHistoryWorkflow } from "./InvocationHistoryWorkflow";
 import type { RunLocation } from "./navigation";
 
@@ -48,22 +48,8 @@ function fixture() {
                 state: "waiting",
               })),
             });
-      if (path.endsWith("/questions"))
-        return ok({
-          items: [
-            {
-              schemaVersion: "dataground.invocation-question-summary/v1",
-              id: question.id,
-              isolationDomainId: target.isolationDomainId,
-              invocationId,
-              state: question.state,
-              version: question.version,
-              createdAt: question.createdAt,
-              updatedAt: question.updatedAt,
-              expiresAt: question.expiresAt,
-            },
-          ],
-        });
+      if (invocationId && path.endsWith("/questions"))
+        return ok({ items: [questionSummary({ ...question, invocationId })] });
       if (path.endsWith("/questions/{questionId}")) return ok({ ...question, invocationId });
       if (path.endsWith("/approvals")) return ok({ items: [] });
       return denied();
@@ -82,6 +68,7 @@ function fixture() {
   };
 }
 beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(questionFixtureTime);
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
@@ -92,6 +79,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
 });
 async function render(client: DataGroundClient, scope = target) {
   await act(async () => root.render(<InvocationHistoryWorkflow client={client} target={scope} />));
