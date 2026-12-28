@@ -12,8 +12,30 @@ on:
         description: Publish the tested experimental image from main
         type: boolean
         default: false
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/codex-compatibility.yml
+      - deploy/openshell/codex-compatibility/**
+      - deploy/openshell/workspace-source/**
+      - deploy/openshell/credential-evidence/0.1.14-*/**
+      - scripts/openshell-0114-*.sh
+      - scripts/openshell-local.mjs
+      - internal/execution/runtimeevidence/**
+      - internal/execution/openshell/**
+      - internal/runtime/nativehost/**
+      - internal/runtime/processowner/**
+      - internal/workspace/**
+      - cmd/dataground-workspace-materialize/**
+      - cmd/dataground-workspace-export/**
+      - cmd/dataground-native-owner/**
+      - .go-version
+      - go.mod
+      - go.sum
   pull_request:
     paths:
+      - scripts/openshell-0114-*.sh
+      - scripts/openshell-local.mjs
       - .github/workflows/codex-compatibility.yml
       - deploy/openshell/**
       - scripts/check-openshell-source-preparation.py
@@ -36,7 +58,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: codex-compatibility-${{ github.ref }}
+  group: codex-compatibility-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,7 +66,7 @@ jobs:
     runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     outputs:
       artifact_id: ${{ steps.archive.outputs.artifact-id }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - name: Check out repository
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -165,6 +187,19 @@ jobs:
           go test ./internal/execution/runtimeevidence
           -run '^TestCodexProviderBoundSandboxCompatibility$'
           -count=1 -timeout=10m -v
+
+      - name: Set up Node.js for the isolated release gateway
+        if: inputs.architecture != 'arm64'
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Verify native commands and owned workspace export on OpenShell 0.1.14
+        if: inputs.architecture != 'arm64'
+        env:
+          CANDIDATE_IMAGE: ${{ steps.candidate.outputs.image }}
+        run: bash scripts/openshell-0114-native-workspace.sh "$CANDIDATE_IMAGE"
 
       - name: Package the exact tested image
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'asabla/dataground' && inputs.publish

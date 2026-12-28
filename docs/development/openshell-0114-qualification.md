@@ -54,3 +54,15 @@ The [retained 0.1.14 receipt](../../deploy/openshell/evidence/openshell-0114-syn
 | runtime-errors | 252 |
 
 Repository tests check the retained bytes, pinned inputs and workflow identity. Independent acceptance remains pending. Record any approval in a separate review against this exact revision and attempt.
+
+## Synthetic native and workspace compatibility
+
+The [Codex compatibility workflow](../../.github/workflows/codex-compatibility.yml) runs a separate Linux amd64 test on relevant pull requests and pushes to main. It builds the [experimental Codex candidate](codex-compatibility.md) with the source, export and native owner helpers from the tested revision. The test adds a disposable process-owner test binary to a separate image. The publication job never selects that layer.
+
+The [fixture](../../scripts/openshell-0114-native-workspace.sh) checks the source revision and local image ID, verifies the archived 0.1.14 inputs and starts the stock gateway and supervisor with private state. It imports the archived provider profile into the isolated gateway and binds generated test resources to synthetic credentials. Only the local diagnostic operation accepts the local image ID. It requires the strict Rosetta policy, one registered provider and matching CLI and gateway versions.
+
+The test installs synthetic source twice, refuses a different archive and a foreign scope, and reads binary data, a contained link and an executable through Codex. It checks read-only and workspace writes, denied effects, artifact download, exact binary export and replay, and rejection of an escaping link. A detached writer must stop before the last two exports can agree. The workflow checks sandbox and provider removal and rejects leftover containers or volumes.
+
+To repeat the test on a disposable Linux amd64 Docker host, use the workflow's build step from the same checkout. With the resulting local image ID, free loopback ports 8080 and 8081 and the repository toolchain, run `bash scripts/openshell-0114-native-workspace.sh "$candidate_image"`. A skipped Go test fails the fixture.
+
+This test submits no model turns. It exercises the experimental Codex image with the stock 0.1.14 supervisor. The [signed runtime and workspace acceptance profiles](local-runtime-acceptance.md) still require independent image verification, model-backed diagnostics and reviewer approval. The credential receipt above covers its original workload only.

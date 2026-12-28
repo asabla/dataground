@@ -2,10 +2,12 @@ package openshell
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/asabla/dataground/internal/execution"
+	"github.com/asabla/dataground/internal/security/canaryprofile"
 )
 
 func TestLocalDiagnosticCreationRetainsOrdinaryImageAndAdmissionDenials(t *testing.T) {
@@ -76,5 +78,63 @@ func TestLocalDiagnosticCreationPreservesExactImageAndObservesReplay(t *testing.
 	}
 	if len(runner.calls) != 3 || containsSequence(runner.calls[2].args, "sandbox", "create") {
 		t.Fatal("diagnostic replay repeated sandbox creation")
+	}
+}
+
+func TestWorkspaceDiagnosticRequiresExactReleaseAndStrictPolicy(t *testing.T) {
+	policy, err := os.ReadFile("../../../deploy/openshell/codex-compatibility/rosetta-runtime-policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"exact", "ordinary", "prior-release", "prefixed", "different-policy", "changed-bytes", "mutable-image", "unbound", "unknown-profile", "cli-mismatch", "gateway-mismatch"} {
+		t.Run(mode, func(t *testing.T) {
+			provider, runner, placement, otherPolicy, otherDigest := preparedProvider(t, nil)
+			provider.expected = canaryprofile.Release0114
+			request := createRequest(placement, policy, "sha256:"+canaryprofile.QualificationPolicySHA)
+			request.ProviderProfiles = []string{"codex"}
+			cli, gateway := "0.1.14", "0.1.14"
+			readCalls := 0
+			request.Image = "sha256:" + strings.Repeat("a", 64)
+			create := provider.CreateLocalDiagnostic
+			switch mode {
+			case "ordinary":
+				create = provider.Create
+			case "unbound":
+				request.ProviderProfiles = nil
+			case "unknown-profile":
+				request.ProviderProfiles = []string{"missing"}
+			case "cli-mismatch":
+				cli, readCalls = "0.1.12", 1
+			case "gateway-mismatch":
+				gateway, readCalls = "0.1.12", 2
+			case "prior-release":
+				provider.expected = canaryprofile.Release0112
+			case "prefixed":
+				provider.expected = "v" + canaryprofile.Release0114
+			case "different-policy":
+				request.Policy, request.PolicyDigest = otherPolicy, otherDigest
+			case "changed-bytes":
+				request.Policy[0] ^= 1
+			case "mutable-image":
+				request.Image = "candidate:latest"
+			}
+			runner.results = []scriptedResult{
+				{result: CommandResult{Stdout: []byte("openshell " + cli)}},
+				{result: CommandResult{Stdout: []byte(`{"server":"http://127.0.0.1:8080","status":"connected","version":"` + gateway + `"}`)}},
+				{result: CommandResult{Stdout: []byte(`{"sandboxes":[],"next_page_token":""}`)}},
+				{result: CommandResult{}},
+			}
+			_, err := create(t.Context(), request)
+			if mode != "exact" {
+				if err == nil || len(runner.calls) != readCalls {
+					t.Fatal("unapproved fixture advanced beyond preflight")
+				}
+				return
+			}
+			if err != nil || len(runner.calls) != 4 || !containsSequence(runner.calls[3].args, "--workspace", "default", "sandbox", "create") ||
+				!containsSequence(runner.calls[3].args, "--from", request.Image) || !containsSequence(runner.calls[3].args, "--provider", "codex") {
+				t.Fatal("workspace diagnostic lost the exact candidate or workspace", err)
+			}
+		})
 	}
 }

@@ -357,6 +357,17 @@ func (provider *Provider) create(ctx context.Context, request execution.CreateRe
 		return execution.Execution{}, err
 	}
 	endpoint := gateway.Endpoint
+	if localDiagnostic && provider.usesWorkspaceCLI() {
+		if len(providerProfiles) != 1 {
+			return execution.Execution{}, execution.ErrStateConflict
+		}
+		if err := provider.Check(ctx); err != nil {
+			return execution.Execution{}, err
+		}
+		if err := provider.checkWorkspaceGateway(ctx, endpoint); err != nil {
+			return execution.Execution{}, err
+		}
+	}
 	executionID := derivedID("exe", request.IsolationDomainID+":"+request.OperationID)
 	sandbox := provider.sandboxName(request.IsolationDomainID, request.OperationID)
 	observed, found, observeErr := provider.observeByName(
