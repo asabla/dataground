@@ -3,6 +3,7 @@ package runtimeevidence
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"time"
 
@@ -227,3 +228,19 @@ func (failure *LocalDiagnosticError) Error() string {
 	return "local runtime diagnostic failed at " + failure.stage
 }
 func (failure *LocalDiagnosticError) Unwrap() error { return ErrLauncherRun }
+
+// LocalDiagnosticStage preserves the launcher phase without formatting wrapped
+// errors. Unconfirmed cleanup takes priority over an earlier failure.
+func LocalDiagnosticStage(err error) string {
+	if errors.Is(err, ErrLauncherCleanup) {
+		return "cleanup"
+	}
+	var failure *LocalDiagnosticError
+	if errors.As(err, &failure) && failure != nil && failure.stage != "" {
+		return failure.stage
+	}
+	if errors.Is(err, ErrLauncherConfiguration) {
+		return "configuration"
+	}
+	return "run"
+}

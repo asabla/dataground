@@ -151,3 +151,21 @@ func (harness localTestHarness) Run(ctx context.Context) (Result, error) {
 	}
 	return harness.run.Execute(ctx)
 }
+
+func TestLocalDiagnosticStage(t *testing.T) {
+	private := errors.New("private upstream error")
+	phase := &LocalDiagnosticError{stage: "provider-binding"}
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{private, "run"},
+		{errors.Join(private, ErrLauncherConfiguration), "configuration"},
+		{errors.Join(private, phase), "provider-binding"},
+		{errors.Join(phase, ErrLauncherCleanup, private), "cleanup"},
+	} {
+		if got := LocalDiagnosticStage(test.err); got != test.want {
+			t.Fatalf("expected stage %s", test.want)
+		}
+	}
+}

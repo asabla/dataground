@@ -223,6 +223,12 @@ the collector rechecks the publication and exact scan bytes, validates the v9
 record and creates `diagnostic.json` without overwriting existing evidence.
 Review both files independently before preparing a v5 statement.
 
+On failure the collector reports a stage on stderr. A failure at
+`publication-verification` precedes the scan. A `credential-scan/` or
+`diagnostic/` prefix identifies which launcher failed. Treat a `cleanup`
+stage as unconfirmed teardown and inspect the gateway before retrying.
+The collector suppresses argument values, private paths and subprocess output.
+
 Failure can leave a completed scan alone. A failure before bundle adoption
 leaves the bundle with the operator. Check the private directories and Docker
 resources before retrying with fresh inputs. The CI setup test uses synthetic
