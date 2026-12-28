@@ -1,0 +1,37 @@
+# Derived from NVIDIA OpenShell v0.1.12 deploy/docker under Apache-2.0.
+services:
+  gateway:
+    image: quay.io/ai-openshell/gateway@sha256:c171c95261db6e0d9e245057f21b70896ac9c435d2bc383415914ee72fab3a8c
+    command: ["--config", "/etc/openshell/gateway.toml"]
+    user: "${DATAGROUND_CREDENTIAL_EVIDENCE_UID:?required}:${DATAGROUND_CREDENTIAL_EVIDENCE_GID:?required}"
+    group_add:
+      - "${DATAGROUND_CREDENTIAL_EVIDENCE_DOCKER_GID:?required}"
+    network_mode: host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - type: bind
+        source: "${DATAGROUND_CREDENTIAL_EVIDENCE_STATE_PATH:?required}"
+        # The Docker driver creates a Unix socket relative to XDG_STATE_HOME.
+        target: /run/dg-state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${DATAGROUND_CREDENTIAL_EVIDENCE_JWT_PATH:?required}"
+        target: /run/dataground-credential-evidence/gateway-jwt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./gateway.toml
+        target: /etc/openshell/gateway.toml
+        read_only: true
+    labels:
+      dataground.dev/credential-evidence-run: "${DATAGROUND_CREDENTIAL_EVIDENCE_RUN_ID:-}"
+      dataground.dev/credential-evidence-gateway: "${DATAGROUND_CREDENTIAL_EVIDENCE_GATEWAY:-}"
+      dataground.dev/credential-evidence-provider: "${DATAGROUND_CREDENTIAL_EVIDENCE_PROVIDER:-}"
+    environment:
+      OPENSHELL_GATEWAY_CONFIG: /etc/openshell/gateway.toml
+      OPENSHELL_DB_URL: "sqlite:/run/dg-state/gateway.db?mode=rwc"
+      XDG_DATA_HOME: "/run/dg-state"
+      XDG_STATE_HOME: "/run/dg-state"
+      HOME: "/run/dg-state"

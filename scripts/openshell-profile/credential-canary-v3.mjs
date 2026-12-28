@@ -222,12 +222,13 @@ export async function checkCredentialCanaryV3(root, profile, fail) {
   }
   if (
     !canaryOpenShellSource.includes("func (provider *Provider) NewCredentialEvidenceSources(") ||
-    !canaryOpenShellSource.includes('credentialEvidenceOpenShellVersion  = "0.0.86"') ||
+    !/\bcredentialEvidenceOpenShellVersion\s*=\s*"0\.0\.86"/.test(canaryOpenShellSource) ||
     !canaryOpenShellSource.includes("provider.Check(ctx)") ||
-    !canaryOpenShellSource.includes("type ExecEvidenceStreamRunner struct{}") ||
+    !canaryOpenShellSource.includes("type ExecEvidenceStreamRunner struct {") ||
     !canaryOpenShellSource.includes("exec.CommandContext(") ||
     !canaryOpenShellSource.includes('"sandbox", "exec", "--name"') ||
-    !canaryOpenShellSource.includes('"--no-tty", "--"') ||
+    !canaryOpenShellSource.includes('"--name", state.target.sandboxName, "--no-tty"') ||
+    !canaryOpenShellSource.includes('append(command, "--")') ||
     !canaryOpenShellSource.includes('"find", "/proc"') ||
     !canaryOpenShellSource.includes('"-name", "cmdline"') ||
     !canaryOpenShellSource.includes('"-name", "environ"') ||
@@ -393,7 +394,8 @@ export async function checkCredentialCanaryV3(root, profile, fail) {
     !canaryLauncherSource.includes("topology.ComposePath()") ||
     !canaryLauncherSource.includes("topology.JWTPath()") ||
     !canaryLauncherSource.includes("state.topology.Cleanup(ctx)") ||
-    !canaryLauncherSource.includes("openshell.ExecRunner{Environment: openShellEnvironment()}") ||
+    !canaryLauncherSource.includes("cliEnvironment := openShellEnvironment()") ||
+    !canaryLauncherSource.includes("openshell.ExecRunner{Environment: cliEnvironment}") ||
     !canaryLauncherSource.includes("canaryprovider.Provision(") ||
     !canaryLauncherSource.includes('return run(ctx, config, "")') ||
     !canaryLauncherSource.includes("create := provider.Create") ||
@@ -524,8 +526,9 @@ export async function checkCredentialCanaryV3(root, profile, fail) {
       (binding) => !canaryProfileSource.includes(JSON.stringify(binding)),
     ) ||
     !canaryEvidenceSource.includes("canaryprofile.Current()") ||
-    !canaryLauncherSource.includes("canaryprofile.ComposeSHA256") ||
-    !canaryLauncherSource.includes("canaryprofile.GatewayConfigSHA256") ||
+    !canaryLauncherSource.includes("identity := canaryprofile.Current()") ||
+    !canaryLauncherSource.includes("identity.ComposeSHA256") ||
+    !canaryLauncherSource.includes("identity.GatewayConfigSHA256") ||
     !canaryProfileSource.includes(JSON.stringify(profile.topology.healthEndpoint)) ||
     !canaryLauncherHostSource.includes("canaryprofile.HealthEndpoint")
   ) {

@@ -39,10 +39,31 @@ func (provider *Provider) CreateCredentialEvidenceProvider(
 	ctx context.Context,
 	request execution.CredentialEvidenceProviderRequest,
 ) (execution.ProviderBinding, error) {
+	keys := credentialEvidenceProviderKeys()
+	return provider.createCredentialEvidenceProvider(ctx, request, credentialEvidenceOpenShellVersion, "codex", keys[:])
+}
+
+// CreateQualificationCredentialProvider binds the checked workspace-CLI
+// profile to a generated canary. The 0.1.12 profile expects its public
+// environment variable names as CLI credential keys.
+func (provider *Provider) CreateQualificationCredentialProvider(
+	ctx context.Context,
+	request execution.CredentialEvidenceProviderRequest,
+) (execution.ProviderBinding, error) {
+	return provider.createCredentialEvidenceProvider(ctx, request, WorkspaceCLIVersion,
+		"dataground-codex-chatgpt", []string{"CHATGPT_ACCOUNT_ID", "OPENAI_API_KEY"})
+}
+
+func (provider *Provider) createCredentialEvidenceProvider(
+	ctx context.Context,
+	request execution.CredentialEvidenceProviderRequest,
+	version, profileType string,
+	keys []string,
+) (execution.ProviderBinding, error) {
 	if provider == nil ||
 		ctx == nil ||
 		isNilCredentialProviderRunner(provider.credentialProvider) ||
-		provider.expected != credentialEvidenceOpenShellVersion ||
+		provider.expected != version ||
 		request.IsolationDomainID == "" ||
 		request.GatewayID == "" ||
 		!credentialEvidenceProviderNamePattern.MatchString(request.Name) ||
@@ -77,7 +98,6 @@ func (provider *Provider) CreateCredentialEvidenceProvider(
 		return execution.ProviderBinding{}, ErrProviderFailure
 	}
 
-	keys := credentialEvidenceProviderKeys()
 	credentials := make(map[string][]byte, len(keys))
 	for _, key := range keys {
 		credentials[key] = append([]byte(nil), request.Canary...)
@@ -89,7 +109,7 @@ func (provider *Provider) CreateCredentialEvidenceProvider(
 		"--name",
 		request.Name,
 		"--type",
-		"codex",
+		profileType,
 	)
 	for _, key := range keys {
 		args = append(args, "--credential", key)
@@ -125,7 +145,7 @@ func (provider *Provider) CreateCredentialEvidenceProvider(
 	if !exists {
 		return execution.ProviderBinding{}, credentialProviderError(ctx)
 	}
-	if !validCreatedCredentialProvider(binding, keys) {
+	if !matchesCreatedCredentialProvider(binding, profileType, keys) {
 		return execution.ProviderBinding{}, execution.ErrStateConflict
 	}
 	// The deterministic name was absent before creation and is now bound to
@@ -148,16 +168,20 @@ func validCreatedCredentialProvider(
 	binding providerBindingView,
 	expected [4]string,
 ) bool {
+	return matchesCreatedCredentialProvider(binding, "codex", expected[:])
+}
+
+func matchesCreatedCredentialProvider(binding providerBindingView, profileType string, expected []string) bool {
 	if binding.ID == "" ||
 		binding.Name == "" ||
-		binding.Type != "codex" ||
+		binding.Type != profileType ||
 		binding.ResourceVersion == 0 ||
 		len(binding.CredentialKeys) != len(expected) {
 		return false
 	}
 	actualKeys := slices.Clone(binding.CredentialKeys)
 	sort.Strings(actualKeys)
-	expectedKeys := expected[:]
+	expectedKeys := slices.Clone(expected)
 	sort.Strings(expectedKeys)
 	return slices.Equal(actualKeys, expectedKeys)
 }

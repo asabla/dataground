@@ -283,7 +283,7 @@ func TestReadVerifiedFileRejectsContentAndSymlinkDrift(t *testing.T) {
 func TestGatewayCommandInspectionRejectsInheritedOrSubstitutedLaunch(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	value := strings.Join([]string{id, canaryprofile.GatewayImage, "host", "true", "false", `["--config","/etc/openshell/gateway.toml"]`}, "\n")
-	if !validGatewayCommandInspection([]byte(value+"\n"), id) {
+	if !validGatewayCommandInspection([]byte(value+"\n"), id, canaryprofile.GatewayImage) {
 		t.Fatal("exact gateway command rejected")
 	}
 	for _, changed := range []string{
@@ -296,7 +296,7 @@ func TestGatewayCommandInspectionRejectsInheritedOrSubstitutedLaunch(t *testing.
 		strings.Replace(value, `["--config","/etc/openshell/gateway.toml"]`, `[]`, 1),
 		value + "\nextra", "", strings.Repeat("a", maxCommandOutputBytes+1),
 	} {
-		if validGatewayCommandInspection([]byte(changed), id) {
+		if validGatewayCommandInspection([]byte(changed), id, canaryprofile.GatewayImage) {
 			t.Fatal("unreviewed gateway launch accepted")
 		}
 	}
