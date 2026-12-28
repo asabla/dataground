@@ -119,6 +119,8 @@ A replacement worker can finish a pending export from the original confirmed cle
 
 The synthetic [worker migration tests](../../cmd/dataground-worker/runtime_migration_test.go) exercise readiness, owned startup and export with simulated verifier output and gateway observations. The standalone 0.1.14 receipt remains ineligible even if the image, model and helper contracts match. A failed gateway observation disables the checker for that worker's lifetime.
 
+The [recovery rehearsal](../../cmd/dataground-worker/migration_recovery_test.go) uses the reconciler and claim routing with a simulated store and external effects. It loses the acknowledgement of a runtime or cancellation effect. Standalone and expired evidence cannot observe or repeat it. A replacement with valid evidence can confirm the original receipt without a second execution or cancellation.
+
 To roll back after a failed deployment observation, close the failed worker, restore the compatible deployment and reviewed plan, then start a replacement with independently verified pins. Preserve the current generation floor and rejected acceptance IDs. If the previous acceptance is no longer valid, obtain a fresh one. Confirm readiness against the restored gateway before resuming work. These tests do not establish live deployment or rollback evidence.
 
 ## Install a reviewed execution plan
