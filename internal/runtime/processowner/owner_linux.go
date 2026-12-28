@@ -73,6 +73,9 @@ func New() (*Owner, error) {
 	if err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT|unix.WALL, nil); !errors.Is(err, unix.ECHILD) {
 		return nil, ErrState
 	}
+	if !kernelReady() {
+		return nil, ErrUnavailable
+	}
 	if unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0) != nil || unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != nil {
 		return nil, ErrUnavailable
 	}
@@ -84,6 +87,19 @@ func New() (*Owner, error) {
 	owner := &Owner{pid: os.Getpid(), sigchld: sigchld}
 	activeOwner.Store(owner)
 	return owner, nil
+}
+
+// Probe the sandbox's own kernel before creating any native descendants.
+// The group leader cannot disappear like a transient thread during enumeration.
+func kernelReady() bool {
+	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	pid := strconv.Itoa(os.Getpid())
+	children, err := boundedRead("/proc/"+pid+"/task/"+pid+"/children", 1<<20)
+	return kernelSupported(abi, errno, children, err)
+}
+
+func kernelSupported(abi uintptr, errno unix.Errno, children []byte, readErr error) bool {
+	return errno == 0 && abi >= 3 && readErr == nil && len(children) == 0
 }
 
 // Start creates one trusted, fixed native entry point. The host chooses all
