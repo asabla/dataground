@@ -487,3 +487,46 @@ func (stream *trackedEvidenceStream) Close() error {
 	stream.closes++
 	return nil
 }
+
+func TestSandboxLogReadinessPreservesTheFirstBatch(t *testing.T) {
+	first := &trackedEvidenceStream{Reader: strings.NewReader("")}
+	second := &trackedEvidenceStream{Reader: strings.NewReader("first byte through EOF")}
+	calls := 0
+	stream, err := awaitSandboxLogs(t.Context(), func(context.Context) (io.ReadCloser, error) {
+		calls++
+		if calls == 1 {
+			return first, nil
+		}
+		return second, nil
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(stream)
+	if err != nil || stream.Close() != nil || string(data) != "first byte through EOF" || calls != 2 || first.closes != 1 || second.closes != 1 {
+		t.Fatal("log batch lost or replayed")
+	}
+}
+
+type failedLogCommand struct{ io.Reader }
+
+func (failedLogCommand) Close() error { return ErrCredentialEvidenceSource }
+
+func TestSandboxLogReadinessRejectsCommandFailureAndCancellation(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		calls := 0
+		_, err := awaitSandboxLogs(ctx, func(context.Context) (io.ReadCloser, error) {
+			calls++
+			if fail {
+				return failedLogCommand{strings.NewReader("")}, nil
+			}
+			cancel()
+			return io.NopCloser(strings.NewReader("")), nil
+		}, 0)
+		cancel()
+		if !errors.Is(err, ErrCredentialEvidenceSource) || calls != 1 {
+			t.Fatal("failed command or cancelled wait retried")
+		}
+	}
+}

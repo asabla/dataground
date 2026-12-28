@@ -222,9 +222,18 @@ func (result Result) QualificationCollection() (json.RawMessage, error) {
 	return json.Marshal(result.evidence)
 }
 
+// CandidateCollection never serializes as a stock qualification. The publication
+// verifier must resolve this exact local ID before binding a registry digest.
+func (result Result) CandidateCollection() (json.RawMessage, error) {
+	if !result.complete || !result.diagnostic || !result.qualification {
+		return nil, ErrQualificationSerialization
+	}
+	return json.Marshal(result.evidence)
+}
+
 func validate(config Config) error {
 	if config.Qualification != "" {
-		if _, ok := canaryprofile.Qualification(config.Qualification); !ok || config.DiagnosticImage != "" {
+		if _, ok := canaryprofile.Qualification(config.Qualification); !ok || (config.DiagnosticImage != "" && config.Qualification != canaryprofile.Release0114) {
 			return ErrInvalidConfiguration
 		}
 	}

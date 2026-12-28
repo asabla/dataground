@@ -86,6 +86,10 @@ printf '%s  %s\n' e8f0b6ad0b4fce6d484ef7b9e9e731d41c2618168ea4a24f9599eea6a32f9d
 bash scripts/openshell-0114-qualification-tools.sh "$root/output"
 mkdir "$root/tools"
 mv "$root/output/usr/local/libexec" "$root/tools/"
+# Scan the unmodified candidate before starting the separate native fixture.
+DATAGROUND_TEST_0114_SCAN_IMAGE="$image" DATAGROUND_TEST_0114_TOOLS="$root/tools/libexec" \
+  DATAGROUND_TEST_OPENSHELL_BINARY="$root/openshell" DATAGROUND_TEST_RUNTIME_TOPOLOGY_ROOT="$PWD" \
+  go test ./internal/security/canarylauncher -run '^TestReleaseCandidateScan$' -count=1 -timeout=12m -v
 cp "$topology/docker-compose.yml" "$root/"
 sed "s/__RUN_ID__/$run_id/g" "$topology/gateway.toml" >"$root/gateway.toml"
 node --input-type=module -e 'import { ensureLocalGatewayJWT } from "./scripts/openshell-local.mjs"; ensureLocalGatewayJWT(process.argv[1])' "$root"

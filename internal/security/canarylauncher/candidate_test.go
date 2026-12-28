@@ -114,3 +114,49 @@ func TestStrictSupervisorCandidateCredentialNonExposure(t *testing.T) {
 		t.Fatalf("strict candidate credential scan failed at %s", StageOf(err))
 	}
 }
+
+func TestReleaseCandidateScan(t *testing.T) {
+	image := os.Getenv("DATAGROUND_TEST_0114_SCAN_IMAGE")
+	if image == "" {
+		t.Skip("requires the disposable 0.1.14 candidate gateway")
+	}
+	workspace := t.TempDir()
+	if err := os.Chmod(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	scan, err := ScanCandidate(t.Context(), Config{
+		RepositoryRoot: os.Getenv("DATAGROUND_TEST_RUNTIME_TOPOLOGY_ROOT"),
+		WorkspaceRoot:  workspace, OpenShellBinary: os.Getenv("DATAGROUND_TEST_OPENSHELL_BINARY"),
+	}, os.Getenv("DATAGROUND_TEST_0114_TOOLS"), image)
+	if err != nil {
+		t.Fatalf("0.1.14 candidate scan failed at %s", StageOf(err))
+	}
+	data, err := json.Marshal(scan)
+	var report struct {
+		SchemaVersion  string
+		GatewayCleanup string
+		Collection     struct {
+			Profile struct{ SandboxImage string }
+			Checks  []struct{ InspectedBytes, Matches int }
+		}
+	}
+	if err != nil || json.Unmarshal(data, &report) != nil || report.SchemaVersion != "dataground.dev.openshell-0114-local-scan/v1" || report.Collection.Profile.SandboxImage != image || report.GatewayCleanup != "removed" || len(report.Collection.Checks) != 7 {
+		t.Fatal("missing candidate observations")
+	}
+	for _, check := range report.Collection.Checks {
+		if check.InspectedBytes < 1 || check.Matches != 0 {
+			t.Fatal("incomplete candidate coverage")
+		}
+	}
+}
+
+func TestReleaseCandidateScanRequiresExactSelection(t *testing.T) {
+	if _, err := json.Marshal(CandidateScan{}); !errors.Is(err, ErrLaunch) {
+		t.Fatal("incomplete candidate scan escaped")
+	}
+	for _, image := range []string{"", "candidate:latest", "sha256:" + strings.Repeat("a", 63)} {
+		if _, err := ScanCandidate(t.Context(), Config{}, "tools", image); !errors.Is(err, ErrInvalidConfiguration) {
+			t.Fatal("invalid image accepted")
+		}
+	}
+}

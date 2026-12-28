@@ -6,6 +6,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"time"
 
 	"github.com/asabla/dataground/internal/execution"
 	"github.com/asabla/dataground/internal/execution/openshell"
@@ -17,6 +19,46 @@ import (
 type QualificationResult struct {
 	profile    canaryprofile.QualificationProfile
 	collection json.RawMessage
+}
+
+// CandidateScan is a completed synthetic observation of one local image.
+// Only the publication verifier can bind it to a signed repository digest.
+type CandidateScan struct {
+	result QualificationResult
+	image  string
+}
+
+func (scan CandidateScan) ImageID() string { return scan.image }
+
+func (scan CandidateScan) MarshalJSON() ([]byte, error) {
+	if !candidateImagePattern.MatchString(scan.image) {
+		return nil, ErrLaunch
+	}
+	return scan.result.MarshalJSON()
+}
+
+func ScanCandidate(ctx context.Context, config Config, tools, image string) (CandidateScan, error) {
+	if ctx == nil || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || tools == "" ||
+		!candidateImagePattern.MatchString(image) || config.supervisorCandidateImage != "" || config.qualification != nil {
+		return CandidateScan{}, ErrInvalidConfiguration
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	if err := inspectCandidate(ctx, config, image); err != nil {
+		return CandidateScan{}, err
+	}
+	profile, _ := canaryprofile.Qualification(canaryprofile.Release0114)
+	profile.ReportVersion = "dataground.dev.openshell-0114-local-scan/v1"
+	config.qualification, config.qualificationTools = &profile, tools
+	result, err := run(ctx, config, image)
+	if err != nil {
+		return CandidateScan{}, err
+	}
+	collection, err := result.CandidateCollection()
+	if err != nil {
+		return CandidateScan{}, err
+	}
+	return CandidateScan{result: QualificationResult{profile: profile, collection: collection}, image: image}, nil
 }
 
 func RunQualification(ctx context.Context, config Config, version, tools string) (QualificationResult, error) {

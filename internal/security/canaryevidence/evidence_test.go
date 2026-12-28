@@ -470,3 +470,28 @@ func TestQualificationSelectsOnlyTheRequestedEvidenceProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestCandidateCollectionCannotBeUsedAsStockQualification(t *testing.T) {
+	for _, version := range []string{canaryprofile.Release0112, canaryprofile.Release0114, ""} {
+		config := validConfig(func(context.Context, CleanupRequest) error { return nil })
+		config.Qualification, config.DiagnosticImage = version, "sha256:"+strings.Repeat("b", 64)
+		result, err := Run(t.Context(), config)
+		if version == canaryprofile.Release0112 && !errors.Is(err, ErrInvalidConfiguration) {
+			t.Fatal("mixed release accepted")
+		}
+		if _, err := result.QualificationCollection(); err == nil {
+			t.Fatal("candidate leaked into stock qualification")
+		}
+		if _, err := json.Marshal(result); err == nil {
+			t.Fatal("candidate leaked into historical evidence")
+		}
+		data, err := result.CandidateCollection()
+		if version == canaryprofile.Release0114 {
+			if err != nil || !strings.Contains(string(data), config.DiagnosticImage) {
+				t.Fatal("candidate identity lost")
+			}
+		} else if err == nil {
+			t.Fatal("wrong candidate release")
+		}
+	}
+}

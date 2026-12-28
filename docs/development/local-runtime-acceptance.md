@@ -115,7 +115,7 @@ The [v5 verifier](../../deploy/openshell/local-0114-runtime-acceptance.schema.js
 covers one Linux amd64 configuration with the stock OpenShell supervisor and
 the published Codex workspace-export candidate. It has only been exercised with
 synthetic inputs, ephemeral test keys and simulated registry and GitHub responses.
-There is no live producer for the candidate scan or v9 diagnostic yet. The
+The scanner can collect evidence for a verified publication. The v9 diagnostic still needs a producer. The
 [retained synthetic receipts](openshell-0114-qualification.md#signing-decision)
 cannot authorize this profile. The governed worker continues to reject v5.
 
@@ -159,6 +159,36 @@ Derive `renderedGatewaySHA256` by replacing every `__RUN_ID__` in the
 with the diagnostic run ID. The receipt returns that rendered digest under
 `gatewayConfigSHA256`, plus both new pins, the supervisor image and
 `governedWorkerEligible: false`. Production certification remains disabled.
+
+### Collect the candidate credential scan
+
+Use a disposable Linux amd64 Docker host with loopback ports 8080 and 8081
+free, GitHub CLI 2.98.0, installed repository dependencies and a clean checkout
+of the exact published revision. Prepare the four private publication files
+(`manifest.json`, `image-config.json`, `bundle.jsonl`, `trusted-root.jsonl`)
+in a new mode-0700 evidence directory outside the checkout. Use separate
+mode-0700 scratch space and the pinned 0.1.14 CLI. Build the two release
+executables in a new absolute directory.
+
+```sh
+bash scripts/openshell-0114-qualification-tools.sh "$TOOLS"
+go run ./cmd/dataground-openshell-0114 \
+  --digest "$MANIFEST_DIGEST" --source-commit "$PUBLICATION_COMMIT" \
+  --run-id "$PUBLICATION_RUN" --run-attempt "$ATTEMPT" \
+  --trusted-root-sha256 "$REVIEWED_ROOT_SHA256" --evidence-directory "$EVIDENCE" \
+  --workspace-root "$SCRATCH" --openshell-binary "$CLI" \
+  --qualification-tools "$TOOLS/usr/local/libexec"
+```
+
+The command verifies the publication, source and pulled identities before and
+after scanning. It uses only a generated canary. It creates `credential-scan.json`
+exclusively after all seven checks and confirmed gateway teardown. Keep the
+original bytes for independent review. Use a fresh directory after any partial
+write or failed cleanup and check the disposable host for residue before reuse.
+
+The amd64 native compatibility job runs the same scanner on the unmodified
+local candidate. Its local image ID and test output cannot supply a published
+image receipt.
 
 ## Live acceptance verifier test
 

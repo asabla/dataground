@@ -80,20 +80,7 @@ export function checkReleaseEvidence(statement, trust, diagnostic, scan, expires
   )
     throw new Error("OpenShell 0.1.14 runtime profile mismatch.");
 
-  const contract = {
-    envelope: {
-      ...qualification.envelope,
-      schemaVersion: "dataground.dev.openshell-0114-candidate-scan/v1",
-      sourceRevision: statement.sourceRevision,
-      profileSHA256: releaseProfileSHA256,
-    },
-    profile: {
-      ...profile.topology,
-      sandboxImage: `ghcr.io/asabla/dataground-codex-candidate@${statement.publication.digest}`,
-    },
-  };
-  if (verifyQualification(scan, contract).length)
-    throw new Error("Candidate credential scan is invalid.");
+  checkCandidateScan(scan, statement.publication);
   const { run } = scan.collection;
   if (
     run.id === diagnostic.run.id ||
@@ -115,4 +102,22 @@ export function checkPulledSupervisor(run) {
     ![profile.supervisorConfig, profile.supervisorManifest, image.split("@")[1]].includes(local.Id)
   )
     throw new Error("Published OpenShell supervisor could not be verified.");
+}
+
+export function checkCandidateScan(scan, publication) {
+  const { profile } = checkReleaseProfile();
+  const contract = {
+    envelope: {
+      ...qualification.envelope,
+      schemaVersion: "dataground.dev.openshell-0114-candidate-scan/v1",
+      sourceRevision: publication.sourceCommit,
+      profileSHA256: releaseProfileSHA256,
+    },
+    profile: {
+      ...profile.topology,
+      sandboxImage: `ghcr.io/asabla/dataground-codex-candidate@${publication.digest}`,
+    },
+  };
+  if (verifyQualification(scan, contract).length)
+    throw new Error("Candidate credential scan is invalid.");
 }

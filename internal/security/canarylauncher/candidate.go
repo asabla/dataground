@@ -41,6 +41,14 @@ func checkCandidate(ctx context.Context, config Config, image string) error {
 	}
 	ctx, stop := context.WithTimeout(ctx, 10*time.Minute)
 	defer stop()
+	if err := inspectCandidate(ctx, config, image); err != nil {
+		return err
+	}
+	_, err := run(ctx, config, image)
+	return err
+}
+
+func inspectCandidate(ctx context.Context, config Config, image string) error {
 	resolved, err := resolveConfig(config)
 	if err != nil {
 		return err
@@ -65,8 +73,7 @@ func checkCandidate(ctx context.Context, config Config, image string) error {
 			return ErrInvalidConfiguration
 		}
 	}
-	_, err = run(ctx, config, image)
-	return err
+	return nil
 }
 
 func validCandidateInspection(data []byte, image string) bool {
