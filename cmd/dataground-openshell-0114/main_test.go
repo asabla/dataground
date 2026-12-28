@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +53,59 @@ func TestModelCasesRequireExplicitLocalOptIn(t *testing.T) {
 	t.Setenv("CI", "true")
 	if d.valid() || !(diagnosticOptions{}).valid() {
 		t.Fatal("CI model gate")
+	}
+}
+
+func TestCollectorSuppressesPrivateArguments(t *testing.T) {
+	for _, args := range [][]string{{"--local-diagnostic=private-value"}, {"--private-value"}, {"private-value"}} {
+		checkFailure(t, args, 2, "arguments")
+	}
+	checkFailure(t, []string{"--model", "private-value"}, 1, "configuration")
+
+	var stderr bytes.Buffer
+	if run(t.Context(), []string{"--help"}, &stderr) != 0 || !strings.Contains(stderr.String(), "-credential-directory") {
+		t.Fatal("missing usage")
+	}
+}
+
+func TestCollectorReportsOnlyTheFailedBoundary(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("collector requires linux/amd64")
+	}
+	dir := filepath.Join(t.TempDir(), "private-evidence")
+	args := []string{"--workspace-root", "/private-scratch", "--qualification-tools", "/private-tools", "--evidence-directory", dir}
+	checkFailure(t, args, 1, "evidence-directory")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	node := filepath.Join(bin, "node")
+	if err := os.WriteFile(node, []byte("#!/bin/sh\necho private-output\necho private-error >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkFailure(t, args, 1, "publication-verification")
+	if err := os.WriteFile(node, []byte("#!/bin/sh\nprintf sha256:"+strings.Repeat("a", 64)+"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkFailure(t, args, 1, "credential-scan/configuration")
+	t.Setenv("CI", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	if err := os.WriteFile(filepath.Join(dir, "diagnostic.json"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkFailure(t, append(args, "--local-diagnostic", "--credential-directory", "/private-bundle", "--model", "private-model"), 1, "diagnostic-output-check")
+	if err := os.WriteFile(filepath.Join(dir, "credential-scan.json"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkFailure(t, args, 1, "scan-output-check")
+}
+
+func checkFailure(t *testing.T, args []string, status int, stage string) {
+	t.Helper()
+	var stderr bytes.Buffer
+	code := run(t.Context(), args, &stderr)
+	if code != status || stderr.String() != "0.1.14 evidence collection failed at "+stage+"\n" {
+		t.Fatalf("unexpected exit or output for %s (status %d)", stage, code)
 	}
 }

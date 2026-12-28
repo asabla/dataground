@@ -59,85 +59,112 @@ var errCollect = errors.New("0.1.14 evidence collection failed")
 var imageID = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, stderr io.Writer) int {
+	flags := flag.NewFlagSet("dataground-openshell-0114", flag.ContinueOnError)
+	// Parse errors can echo arbitrary arguments, including private paths.
+	flags.SetOutput(io.Discard)
 	var input request
 	var diagnostic diagnosticOptions
-	flag.BoolVar(&diagnostic.enabled, "local-diagnostic", false, "after scanning, run billable local model cases and consume the supplied private bundle")
-	flag.StringVar(&diagnostic.model, "model", "", "explicit local diagnostic model")
-	flag.StringVar(&diagnostic.credentials, "credential-directory", "", "fresh private access_token and account_id directory")
+	flags.BoolVar(&diagnostic.enabled, "local-diagnostic", false, "after scanning, run billable local model cases and consume the supplied private bundle")
+	flags.StringVar(&diagnostic.model, "model", "", "explicit local diagnostic model")
+	flags.StringVar(&diagnostic.credentials, "credential-directory", "", "fresh private access_token and account_id directory")
 	var config canarylauncher.Config
 	var tools string
 	config.RepositoryRoot = "."
 	input.Publication.Architecture = "amd64"
-	flag.StringVar(&input.Publication.Digest, "digest", "", "published Codex manifest digest")
-	flag.StringVar(&input.Publication.Source, "source-commit", "", "clean checked out publication commit")
-	flag.StringVar(&input.Publication.Run, "run-id", "", "publication workflow run")
-	flag.StringVar(&input.Publication.Attempt, "run-attempt", "", "publication workflow attempt")
-	flag.StringVar(&input.Directory, "evidence-directory", "", "absolute owner-only directory with private proof files")
-	flag.StringVar(&input.TrustedRoot, "trusted-root-sha256", "", "independent Sigstore root pin")
-	flag.StringVar(&config.WorkspaceRoot, "workspace-root", "", "separate owner-only scratch directory")
-	flag.StringVar(&config.OpenShellBinary, "openshell-binary", "openshell", "pinned release CLI")
-	flag.StringVar(&tools, "qualification-tools", "", "pinned release libexec directory")
-	flag.Parse()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if flag.NArg() != 0 || collect(ctx, input, config, tools, diagnostic) != nil {
-		fmt.Fprintln(os.Stderr, errCollect)
-		os.Exit(1)
+	flags.StringVar(&input.Publication.Digest, "digest", "", "published Codex manifest digest")
+	flags.StringVar(&input.Publication.Source, "source-commit", "", "clean checked out publication commit")
+	flags.StringVar(&input.Publication.Run, "run-id", "", "publication workflow run")
+	flags.StringVar(&input.Publication.Attempt, "run-attempt", "", "publication workflow attempt")
+	flags.StringVar(&input.Directory, "evidence-directory", "", "absolute owner-only directory with private proof files")
+	flags.StringVar(&input.TrustedRoot, "trusted-root-sha256", "", "independent Sigstore root pin")
+	flags.StringVar(&config.WorkspaceRoot, "workspace-root", "", "separate owner-only scratch directory")
+	flags.StringVar(&config.OpenShellBinary, "openshell-binary", "openshell", "pinned release CLI")
+	flags.StringVar(&tools, "qualification-tools", "", "pinned release libexec directory")
+	err := flags.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		flags.SetOutput(stderr)
+		flags.Usage()
+		return 0
 	}
+	if err != nil || flags.NArg() != 0 {
+		fmt.Fprintln(stderr, errCollect, "at arguments")
+		return 2
+	}
+	if stage := collect(ctx, input, config, tools, diagnostic); stage != "" {
+		fmt.Fprintln(stderr, errCollect, "at", stage)
+		return 1
+	}
+	return 0
 }
 
-func collect(ctx context.Context, input request, config canarylauncher.Config, tools string, diagnostic diagnosticOptions) error {
+// Only fixed labels and the launchers' closed stages can cross the CLI boundary.
+type failureStage string
+
+func collect(ctx context.Context, input request, config canarylauncher.Config, tools string, diagnostic diagnosticOptions) failureStage {
 	if !diagnostic.valid() || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || tools == "" || config.WorkspaceRoot == "" || !filepath.IsAbs(input.Directory) || filepath.Clean(input.Directory) != input.Directory {
-		return errCollect
+		return "configuration"
 	}
 	info, err := os.Lstat(input.Directory)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
-		return errCollect
+		return "evidence-directory"
 	}
 	root, err := os.OpenRoot(input.Directory)
 	if err != nil {
-		return errCollect
+		return "evidence-directory"
 	}
 	defer root.Close()
 	if _, err := root.Lstat("credential-scan.json"); !errors.Is(err, os.ErrNotExist) {
-		return errCollect
+		return "scan-output-check"
 	}
 	if diagnostic.enabled {
 		if _, err := root.Lstat("diagnostic.json"); !errors.Is(err, os.ErrNotExist) {
-			return errCollect
+			return "diagnostic-output-check"
 		}
 	}
 	id, err := verify(ctx, input)
 	if err != nil || !imageID.Match(id) {
-		return errCollect
+		return "publication-verification"
 	}
 	input.ImageID = string(id)
 	scan, err := canarylauncher.ScanCandidate(ctx, config, tools, input.ImageID)
 	if err != nil {
-		return errCollect
+		return "credential-scan/" + failureStage(canarylauncher.StageOf(err))
 	}
 	input.Observation = &scan
 	data, err := verify(ctx, input)
 	if err != nil || ctx.Err() != nil {
-		return errCollect
+		return "scan-verification"
 	}
-	if err := store(root, "credential-scan.json", data); err != nil || !diagnostic.enabled {
-		return err
+	if err := store(root, "credential-scan.json", data); err != nil {
+		return "scan-write"
+	}
+	if !diagnostic.enabled {
+		return ""
 	}
 	result, err := runtimeevidence.LaunchReleaseDiagnostic(ctx, runtimeevidence.ReleaseDiagnosticConfig{
 		Launcher: config, Tools: tools, Model: diagnostic.model, CredentialDirectory: diagnostic.credentials,
 		SourceCommit: input.Publication.Source, Scan: scan, ScanSHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
 	})
 	if err != nil {
-		return errCollect
+		return "diagnostic/" + failureStage(runtimeevidence.LocalDiagnosticStage(err))
 	}
 	input.Diagnostic = &result
 	input.Model = diagnostic.model
 	verified, err := verify(ctx, input)
 	if err != nil || ctx.Err() != nil {
-		return errCollect
+		return "diagnostic-verification"
 	}
-	return store(root, "diagnostic.json", verified)
+	if err := store(root, "diagnostic.json", verified); err != nil {
+		return "diagnostic-write"
+	}
+	return ""
 }
 
 // The helper verifies the signed raw configuration and the exact completed
