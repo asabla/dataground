@@ -1,19 +1,15 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import {
-  checkCredentialCandidate,
-  readCredentialCandidate,
-} from "./openshell-credential-candidate.mjs";
+import { candidateForActiveSmoke, candidatePath } from "./openshell-credential-candidate.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const candidatePath = "deploy/openshell/credential-evidence/0.1.12-candidate.json";
 const workflowPath = ".github/workflows/openshell-local-release.yml";
 const testPath = "scripts/openshell-local-release-test.sh";
 
-async function digestFile(path) {
+async function digestFile(repositoryRoot, path) {
   return createHash("sha256")
-    .update(await readFile(resolve(root, path)))
+    .update(await readFile(resolve(repositoryRoot, path)))
     .digest("hex");
 }
 
@@ -32,22 +28,20 @@ function validRun(run) {
 
 // A receipt is metadata for the existing smoke test, not independent proof of
 // its execution. Reviewers must obtain the run identity and outcome separately.
-export async function createReleaseReceipt(run) {
+export async function createReleaseReceipt(run, repositoryRoot = root) {
   if (!validRun(run)) {
     throw new Error("invalid local release workflow identity");
   }
-  const candidate = await readCredentialCandidate();
-  if ((await checkCredentialCandidate(candidate)).length !== 0) {
-    throw new Error("local release candidate inputs do not match");
-  }
+  const candidate = await candidateForActiveSmoke(repositoryRoot);
+  if (!candidate) throw new Error("active smoke release has no matching qualification candidate");
 
   return {
     schemaVersion: "dataground.dev.openshell-local-release-smoke-receipt/v1",
     scope: "loopback-development-smoke",
     release: candidate.openShellVersion,
-    candidateSHA256: await digestFile(candidatePath),
-    workflowSHA256: await digestFile(workflowPath),
-    testSHA256: await digestFile(testPath),
+    candidateSHA256: await digestFile(repositoryRoot, candidatePath),
+    workflowSHA256: await digestFile(repositoryRoot, workflowPath),
+    testSHA256: await digestFile(repositoryRoot, testPath),
     sourceRevision: run.sourceRevision,
     runID: run.runID,
     attempt: run.attempt,
@@ -70,9 +64,9 @@ export function serializeReleaseReceipt(receipt) {
   return `${JSON.stringify(receipt, null, 2)}\n`;
 }
 
-export async function verifyReleaseReceipt(bytes, expectedRun) {
+export async function verifyReleaseReceipt(bytes, expectedRun, repositoryRoot = root) {
   // Exact bytes also reject extra fields, duplicate JSON keys, and malformed JSON.
-  const expected = serializeReleaseReceipt(await createReleaseReceipt(expectedRun));
+  const expected = serializeReleaseReceipt(await createReleaseReceipt(expectedRun, repositoryRoot));
   if (!Buffer.from(expected).equals(bytes)) {
     throw new Error(
       "local release receipt does not match the checked inputs and workflow identity",
@@ -99,17 +93,23 @@ function workflowRun(environment) {
 if (import.meta.main) {
   try {
     const [operation, path, ...extra] = process.argv.slice(2);
-    if (!path || extra.length !== 0 || !["write", "check"].includes(operation)) {
-      throw new Error("usage: openshell-local-release-receipt.mjs write|check <receipt.json>");
-    }
-    const run = workflowRun(process.env);
-    if (operation === "write") {
-      await writeFile(path, serializeReleaseReceipt(await createReleaseReceipt(run)), {
-        flag: "wx",
-        mode: 0o600,
-      });
+    if (operation === "candidate-match" && path === undefined) {
+      console.log(Boolean(await candidateForActiveSmoke()));
     } else {
-      await verifyReleaseReceipt(await readFile(path), run);
+      if (!path || extra.length !== 0 || !["write", "check"].includes(operation)) {
+        throw new Error(
+          "usage: openshell-local-release-receipt.mjs candidate-match|write <receipt.json>|check <receipt.json>",
+        );
+      }
+      const run = workflowRun(process.env);
+      if (operation === "write") {
+        await writeFile(path, serializeReleaseReceipt(await createReleaseReceipt(run)), {
+          flag: "wx",
+          mode: 0o600,
+        });
+      } else {
+        await verifyReleaseReceipt(await readFile(path), run);
+      }
     }
   } catch (error) {
     console.error(error.message);

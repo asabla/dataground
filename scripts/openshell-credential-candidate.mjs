@@ -4,10 +4,10 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 const root = resolve(import.meta.dirname, "..");
-const candidatePath = "deploy/openshell/credential-evidence/0.1.12-candidate.json";
+export const candidatePath = "deploy/openshell/credential-evidence/0.1.12-candidate.json";
 
 // These paths are repository-owned; an untrusted manifest cannot select files to read.
-const inputPaths = {
+const activeSmokePaths = {
   releaseManifest: "deploy/openshell/local/release.json",
   developmentCompose: "deploy/openshell/local/docker-compose.yml",
   developmentGatewayConfig: "deploy/openshell/local/gateway.toml",
@@ -15,6 +15,18 @@ const inputPaths = {
   denyAllPolicy: "deploy/openshell/local/deny-all.yaml",
   strictPolicy: "deploy/openshell/codex-compatibility/rosetta-runtime-policy.yaml",
 };
+
+const snapshotDirectory = "deploy/openshell/credential-evidence/0.1.12-inputs";
+const snapshotPaths = {
+  releaseManifest: `${snapshotDirectory}/local/release.json`,
+  developmentCompose: `${snapshotDirectory}/local/docker-compose.yml`,
+  developmentGatewayConfig: `${snapshotDirectory}/local/gateway.toml`,
+  developmentProviderProfile: `${snapshotDirectory}/local/providers/dataground-codex-chatgpt.yaml`,
+  denyAllPolicy: `${snapshotDirectory}/local/deny-all.yaml`,
+  strictPolicy: `${snapshotDirectory}/codex-compatibility/rosetta-runtime-policy.yaml`,
+};
+
+const digest = (contents) => createHash("sha256").update(contents).digest("hex");
 
 const requiredChecks = [
   "sandbox-process",
@@ -28,12 +40,12 @@ const requiredChecks = [
 
 // This checker validates a candidate's inputs only. It never accepts a credential
 // evidence record, changes the accepted v3 profile, or grants runtime eligibility.
-export async function checkCredentialCandidate(candidate) {
+export async function checkCredentialCandidate(candidate, repositoryRoot = root) {
   const inputs = {};
   let release;
-  for (const [role, path] of Object.entries(inputPaths)) {
-    const contents = await readFile(resolve(root, path));
-    inputs[role] = { path, sha256: createHash("sha256").update(contents).digest("hex") };
+  for (const [role, path] of Object.entries(snapshotPaths)) {
+    const contents = await readFile(resolve(repositoryRoot, path));
+    inputs[role] = { path, sha256: digest(contents) };
     if (role === "releaseManifest") {
       release = JSON.parse(contents.toString("utf8"));
     }
@@ -86,6 +98,25 @@ export async function checkCredentialCandidate(candidate) {
   return failures;
 }
 
-export async function readCredentialCandidate() {
-  return JSON.parse(await readFile(resolve(root, candidatePath), "utf8"));
+export async function readCredentialCandidate(repositoryRoot = root) {
+  return JSON.parse(await readFile(resolve(repositoryRoot, candidatePath), "utf8"));
+}
+
+// A smoke receipt for this candidate must describe the active files that ran.
+export async function candidateForActiveSmoke(repositoryRoot = root) {
+  const candidate = await readCredentialCandidate(repositoryRoot);
+  if ((await checkCredentialCandidate(candidate, repositoryRoot)).length !== 0) {
+    throw new Error("local release candidate inputs do not match");
+  }
+  const activeRelease = JSON.parse(
+    await readFile(resolve(repositoryRoot, activeSmokePaths.releaseManifest), "utf8"),
+  );
+  if (activeRelease.version !== candidate.openShellVersion) return undefined;
+  for (const [role, path] of Object.entries(activeSmokePaths)) {
+    const actual = digest(await readFile(resolve(repositoryRoot, path)));
+    if (actual !== candidate.inputs[role].sha256) {
+      throw new Error(`local release smoke input does not match the candidate: ${role}`);
+    }
+  }
+  return candidate;
 }

@@ -1,0 +1,32 @@
+# Derived from OpenShell v0.1.12 deploy/docker under Apache-2.0.
+# This is an ordinary local-development topology. It is not evidence-producing.
+services:
+  gateway:
+    image: quay.io/ai-openshell/gateway@sha256:c171c95261db6e0d9e245057f21b70896ac9c435d2bc383415914ee72fab3a8c
+    restart: unless-stopped
+    command: ["--config", "/etc/openshell/gateway.toml"]
+    user: "0"
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - type: bind
+        source: /var/lib/openshell-dataground-v0-1-12
+        target: /var/lib/openshell-dataground-v0-1-12
+        bind:
+          create_host_path: true
+      - type: bind
+        source: "${DATAGROUND_OPENSHELL_LOCAL_JWT_PATH:?required}"
+        target: /run/dataground-local/gateway-jwt
+        read_only: true
+      - type: bind
+        source: ./gateway.toml
+        target: /etc/openshell/gateway.toml
+        read_only: true
+    environment:
+      OPENSHELL_GATEWAY_CONFIG: /etc/openshell/gateway.toml
+      OPENSHELL_DB_URL: "sqlite:/var/lib/openshell-dataground-v0-1-12/gateway.db?mode=rwc"
+      XDG_DATA_HOME: /var/lib/openshell-dataground-v0-1-12
+      XDG_STATE_HOME: /var/lib/openshell-dataground-v0-1-12
+      HOME: /var/lib/openshell-dataground-v0-1-12

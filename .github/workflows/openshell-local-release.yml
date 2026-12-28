@@ -73,7 +73,14 @@ jobs:
       - name: Exercise the checked release with synthetic credentials
         run: bash scripts/openshell-local-release-test.sh
 
+      - name: Check smoke inputs against the qualification candidate
+        id: qualification
+        run: |
+          matches=$(node scripts/openshell-local-release-receipt.mjs candidate-match)
+          printf 'matches=%s\n' "$matches" >>"$GITHUB_OUTPUT"
+
       - name: Record successful local release smoke
+        if: steps.qualification.outputs.matches == 'true'
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           receipt="$RUNNER_TEMP/openshell-local-release-receipt.json"
@@ -81,9 +88,10 @@ jobs:
           node scripts/openshell-local-release-receipt.mjs check "$receipt"
 
       - name: Upload local release smoke receipt
+        if: steps.qualification.outputs.matches == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: openshell-local-release-smoke-v1-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/openshell-local-release-receipt.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
