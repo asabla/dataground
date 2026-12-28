@@ -36,6 +36,7 @@ test("0.1.12 qualification and historical v3 require distinct profiles", () => {
 
 test("qualification requires exact release inputs, every scan and confirmed teardown", () => {
   for (const change of [
+    (report) => (report.schemaVersion = "dataground.dev.openshell-0112-synthetic-qualification/v1"),
     (report) => (report.openShellVersion = "0.1.13"),
     (report) => (report.credentialSource = "local"),
     (report) => (report.policySHA256 = "0".repeat(64)),
@@ -44,6 +45,9 @@ test("qualification requires exact release inputs, every scan and confirmed tear
     (report) => (report.collection.profile.gatewayConfigSHA256 = "0".repeat(64)),
     (report) => (report.collection.checks[0].matches = 1),
     (report) => (report.collection.checks[0].inspectedBytes = 0),
+    (report) => {
+      report.collection.checks.find((check) => check.surface === "sandbox-logs").inspectedBytes = 0;
+    },
     (report) => report.collection.checks.pop(),
     (report) => (report.collection.cleanup.workspace.status = "unknown"),
     (report) => (report.gatewayCleanup = "unknown"),

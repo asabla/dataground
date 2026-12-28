@@ -112,7 +112,7 @@ jobs:
           node scripts/check-openshell-0112-qualification.mjs --record \
             "$QUALIFICATION_ROOT/report.json" "$QUALIFICATION_ROOT/receipt.json"
           digest=$(sha256sum "$QUALIFICATION_ROOT/receipt.json" | cut -d ' ' -f1)
-          printf "Verified synthetic qualification receipt SHA-256 \x60%s\x60.\n" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf "Verified synthetic qualification receipt SHA-256 \x60%s\x60.\n" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Require complete resource removal
         if: always()

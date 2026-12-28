@@ -132,6 +132,36 @@ func TestCredentialEvidenceFilesystemProgramIsFixedAndBounded(t *testing.T) {
 	}
 }
 
+func TestQualificationSandboxLogsRequireNativeOutput(t *testing.T) {
+	t.Parallel()
+
+	const sandbox = "dg-live-sandbox"
+	want := []string{"logs", sandbox, "--source", "sandbox", "-n", "2000"}
+	if args := credentialEvidenceArgs(sandbox, "sandbox-logs", true); !reflect.DeepEqual(args, want) {
+		t.Fatalf("qualification log arguments = %q, want %q", args, want)
+	}
+
+	for _, contents := range []string{"", "sandbox startup log"} {
+		state := &credentialEvidenceSourceState{opening: true}
+		stream := &credentialEvidenceStream{
+			source:       io.NopCloser(strings.NewReader(contents)),
+			state:        state,
+			requireBytes: true,
+		}
+		if _, err := io.Copy(io.Discard, stream); err != nil {
+			t.Fatal(err)
+		}
+		err := stream.Close()
+		if contents == "" {
+			if !errors.Is(err, ErrCredentialEvidenceSource) || !state.failed {
+				t.Fatalf("empty log stream closed with %v, failed = %t", err, state.failed)
+			}
+		} else if err != nil || state.failed {
+			t.Fatalf("nonempty log stream closed with %v, failed = %t", err, state.failed)
+		}
+	}
+}
+
 func TestCredentialEvidenceSourcesRejectDriftBeforeOpening(t *testing.T) {
 	t.Parallel()
 

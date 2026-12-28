@@ -9,7 +9,7 @@ import { candidatePath, checkCredentialCandidate } from "./openshell-credential-
 const root = resolve(import.meta.dirname, "..");
 const topology = "deploy/openshell/credential-evidence/0.1.12-qualification";
 const candidateSHA256 = "c2217b1aa2d68e527e0c541c65f84b1b89918e3d5a8fa5fdef3c3ac683527bb6";
-const releaseSchema = "dataground.dev.openshell-0112-synthetic-qualification/v1";
+const releaseSchema = "dataground.dev.openshell-0112-synthetic-qualification/v2";
 const workflowPath = ".github/workflows/openshell-0112-qualification.yml";
 const maxReportBytes = 64 * 1024;
 const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
@@ -64,6 +64,11 @@ export function verifyQualification(report, contract) {
   }
   const failures = verifyCollection(collection, contract.profile);
   if (failures.length > 0) return failures;
+  if (
+    !collection.checks.some((check) => check.surface === "sandbox-logs" && check.inspectedBytes > 0)
+  ) {
+    return ["qualification requires nonempty sandbox logs"];
+  }
   const { id, resources } = collection.run;
   if (
     resources.gateway !== `dg-canary-gateway-${id}` ||

@@ -382,18 +382,15 @@ func (sources *CredentialEvidenceSources) open(
 		return nil, ErrCredentialEvidenceSource
 	}
 
-	command := []string{"sandbox", "exec", "--name", state.target.sandboxName, "--no-tty"}
-	probe := credentialEvidenceCommand(surface)
-	if state.provider.expected == WorkspaceCLIVersion {
+	qualification := state.provider.expected == WorkspaceCLIVersion
+	if qualification {
 		if _, err := state.provider.getWorkspaceSandbox(ctx, gateway.Endpoint, entry, true); err != nil {
 			state.finishOpen(true)
 			return nil, ErrCredentialEvidenceSource
 		}
-		command = append(command, "--no-login-shell", "--timeout", "120")
-		probe = qualificationProbe(surface, probe)
 	}
 	args := state.provider.gatewayArgs(state.target.endpoint,
-		append(append(command, "--"), probe...)...)
+		credentialEvidenceArgs(state.target.sandboxName, surface, qualification)...)
 	stream, openErr := state.runner.Open(ctx, state.target.binary, args...)
 	if openErr != nil || isNilEvidenceValue(stream) {
 		if !isNilEvidenceValue(stream) {
@@ -402,7 +399,26 @@ func (sources *CredentialEvidenceSources) open(
 		state.finishOpen(true)
 		return nil, ErrCredentialEvidenceSource
 	}
-	return &credentialEvidenceStream{source: stream, state: state}, nil
+	return &credentialEvidenceStream{
+		source:       stream,
+		state:        state,
+		requireBytes: qualification && surface == "sandbox-logs",
+	}, nil
+}
+
+func credentialEvidenceArgs(sandboxName, surface string, qualification bool) []string {
+	if qualification && surface == "sandbox-logs" {
+		// 0.1.12 publishes supervisor logs through the gateway's retained log
+		// buffer. Request its full 2,000-entry window for the sandbox source.
+		return []string{"logs", sandboxName, "--source", "sandbox", "-n", "2000"}
+	}
+	command := []string{"sandbox", "exec", "--name", sandboxName, "--no-tty"}
+	probe := credentialEvidenceCommand(surface)
+	if qualification {
+		command = append(command, "--no-login-shell", "--timeout", "120")
+		probe = qualificationProbe(surface, probe)
+	}
+	return append(append(command, "--"), probe...)
 }
 
 func qualificationProbe(surface string, defaultProbe []string) []string {
@@ -426,18 +442,21 @@ func (state *credentialEvidenceSourceState) finishOpen(failed bool) {
 }
 
 type credentialEvidenceStream struct {
-	mu         sync.Mutex
-	source     io.ReadCloser
-	state      *credentialEvidenceSourceState
-	eof        bool
-	readFailed bool
-	closed     bool
-	closeErr   error
+	mu           sync.Mutex
+	source       io.ReadCloser
+	state        *credentialEvidenceSourceState
+	requireBytes bool
+	readBytes    bool
+	eof          bool
+	readFailed   bool
+	closed       bool
+	closeErr     error
 }
 
 func (stream *credentialEvidenceStream) Read(buffer []byte) (int, error) {
 	count, err := stream.source.Read(buffer)
 	stream.mu.Lock()
+	stream.readBytes = stream.readBytes || count > 0
 	switch {
 	case errors.Is(err, io.EOF):
 		stream.eof = true
@@ -459,7 +478,7 @@ func (stream *credentialEvidenceStream) Close() error {
 		return err
 	}
 	stream.closed = true
-	complete := stream.eof && !stream.readFailed
+	complete := stream.eof && !stream.readFailed && (!stream.requireBytes || stream.readBytes)
 	stream.mu.Unlock()
 
 	closeErr := stream.source.Close()
