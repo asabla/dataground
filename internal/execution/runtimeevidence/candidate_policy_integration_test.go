@@ -171,94 +171,113 @@ func TestCodexProviderBoundSandboxCompatibility(t *testing.T) {
 					t.Fatal("negative-control sandbox was not ready")
 				}
 			}
-			if candidate && sourceRequired == "true" {
-				if evidence, err := checkWorkspaceDiagnostic(ctx, runID, ports.provider, ref); err != nil || !validWorkspaceDiagnostic(evidence, runID) {
-					t.Fatal("source diagnostic failed through the provider-bound gateway")
-				}
-			}
-			var session execution.RuntimeSession
-			if ownerRequired == "true" {
-				foreign := ref
-				foreign.IsolationDomainID = identity.New("iso")
-				if unexpected, err := ports.provider.StartOwnedRuntime(ctx, foreign); err == nil || unexpected != nil {
-					t.Fatal("foreign isolation domain started an owned runtime")
-				}
-				session, err = ports.provider.StartOwnedRuntime(ctx, ref)
-			} else {
-				session, err = ports.provider.StartRuntime(ctx, ref)
-			}
-			if err != nil {
-				t.Fatal("native transport failed")
-			}
-			t.Cleanup(func() {
-				if err := session.Close(); err != nil {
-					t.Error("native transport cleanup failed")
-				}
+			verifyProviderBoundRuntime(t, ctx, runID, ports.provider, candidateChecks{
+				negativeControl: !candidate, source: sourceRequired == "true",
+				changes: changesRequired == "true", owner: ownerRequired == "true",
 			})
-			go func() { _, _ = io.CopyN(io.Discard, session.Errors(), 128<<10) }()
-			rpc := candidatePolicyRPC{t: t, session: session, scanner: bufio.NewScanner(session.Output())}
-			rpc.scanner.Buffer(make([]byte, 4096), 8<<20)
-			response := rpc.call("initialize", map[string]any{"clientInfo": map[string]any{"name": "dataground-compatibility", "version": "0.1.0"}, "capabilities": map[string]any{"experimentalApi": true}})
-			if response.Error != nil {
-				t.Fatal("initialization rejected")
-			}
-			for _, mode := range []string{"readOnly", "workspaceWrite"} {
-				sandboxPolicy := map[string]any{"type": mode, "networkAccess": false}
-				if mode == "workspaceWrite" {
-					sandboxPolicy["writableRoots"] = []string{"/sandbox"}
-					sandboxPolicy["excludeTmpdirEnvVar"] = true
-					sandboxPolicy["excludeSlashTmp"] = true
-				}
-				response = rpc.call("command/exec", map[string]any{"command": []string{"python3", "-c", candidatePolicyProbe, "/sandbox/dg-policy-" + runID, "/tmp/dg-policy-" + runID}, "cwd": "/sandbox", "sandboxPolicy": sandboxPolicy, "timeoutMs": 10000, "outputBytesCap": 4096})
-				if !candidate {
-					var failure struct {
-						Message string `json:"message"`
-					}
-					if json.Unmarshal(response.Error, &failure) != nil || failure.Message != "failed to spawn command: Permission denied (os error 13)" {
-						t.Fatal("negative control did not reproduce the device denial")
-					}
-					continue
-				}
-				var result struct {
-					ExitCode int    `json:"exitCode"`
-					Stdout   string `json:"stdout"`
-				}
-				if response.Error != nil || json.Unmarshal(response.Result, &result) != nil || result.ExitCode != 0 {
-					t.Fatal("provider-bound native command failed")
-				}
-				var observations map[string]string
-				if json.Unmarshal([]byte(result.Stdout), &observations) != nil {
-					t.Fatal("invalid command observations")
-				}
-				expected := map[string]string{"workspaceWrite": "denied", "outsideWrite": "denied", "nullRead": "allowed", "nullWrite": "allowed", "zeroRead": "denied", "inetSocket": "denied", "rawSocket": "denied", "userNamespace": "denied"}
-				if mode == "workspaceWrite" {
-					expected["workspaceWrite"] = "allowed"
-				}
-				if len(observations) != len(expected) {
-					t.Fatal("incomplete command observations")
-				}
-				for key, want := range expected {
-					if observations[key] != want {
-						t.Errorf("%s %s: got %q, want %q", mode, key, observations[key], want)
-					}
-				}
-			}
-			if candidate {
-				if ownerRequired == "true" {
-					verifyCandidateProcessOwner(t, &rpc)
-				}
-				verifyCandidateArtifactExport(t, ctx, &rpc, ports.provider, ref, runID)
-				if sourceRequired == "true" {
-					verifyCandidateWorkspaceRuntime(t, &rpc)
-					if changesRequired == "true" {
-						verifyCandidateWorkspaceChanges(t, ctx, &rpc, ports.provider, ref)
-					}
-				}
-				if ownerRequired == "true" {
-					verifyOwnedWorkspaceQuiescence(t, ctx, &rpc, ports.provider, ref, session.(interface{ Quiesce(context.Context) error }))
-				}
-			}
 		})
+	}
+}
+
+type candidateChecks struct {
+	negativeControl bool
+	source          bool
+	changes         bool
+	owner           bool
+}
+
+// Both supervisor generations must satisfy the same native restrictions,
+// workspace controls and cleanup checks on their respective transports.
+func verifyProviderBoundRuntime(t *testing.T, ctx context.Context, runID string, provider *openshell.Provider, checks candidateChecks) {
+	t.Helper()
+	ref := execution.ExecutionRef{IsolationDomainID: runtimeIsolationDomain(runID), ID: runtimeExecutionID(runID)}
+	if !checks.negativeControl && checks.source {
+		if evidence, err := checkWorkspaceDiagnostic(ctx, runID, provider, ref); err != nil || !validWorkspaceDiagnostic(evidence, runID) {
+			t.Fatal("source diagnostic failed through the provider-bound gateway")
+		}
+	}
+	var session execution.RuntimeSession
+	var err error
+	if checks.owner {
+		foreign := ref
+		foreign.IsolationDomainID = identity.New("iso")
+		if unexpected, err := provider.StartOwnedRuntime(ctx, foreign); err == nil || unexpected != nil {
+			t.Fatal("foreign isolation domain started an owned runtime")
+		}
+		session, err = provider.StartOwnedRuntime(ctx, ref)
+	} else {
+		session, err = provider.StartRuntime(ctx, ref)
+	}
+	if err != nil {
+		t.Fatal("native transport failed")
+	}
+	t.Cleanup(func() {
+		if err := session.Close(); err != nil {
+			t.Error("native transport cleanup failed")
+		}
+	})
+	go func() { _, _ = io.CopyN(io.Discard, session.Errors(), 128<<10) }()
+	rpc := candidatePolicyRPC{t: t, session: session, scanner: bufio.NewScanner(session.Output())}
+	rpc.scanner.Buffer(make([]byte, 4096), 8<<20)
+	response := rpc.call("initialize", map[string]any{"clientInfo": map[string]any{"name": "dataground-compatibility", "version": "0.1.0"}, "capabilities": map[string]any{"experimentalApi": true}})
+	if response.Error != nil {
+		t.Fatal("initialization rejected")
+	}
+	for _, mode := range []string{"readOnly", "workspaceWrite"} {
+		sandboxPolicy := map[string]any{"type": mode, "networkAccess": false}
+		if mode == "workspaceWrite" {
+			sandboxPolicy["writableRoots"] = []string{"/sandbox"}
+			sandboxPolicy["excludeTmpdirEnvVar"] = true
+			sandboxPolicy["excludeSlashTmp"] = true
+		}
+		response = rpc.call("command/exec", map[string]any{"command": []string{"python3", "-c", candidatePolicyProbe, "/sandbox/dg-policy-" + runID, "/tmp/dg-policy-" + runID}, "cwd": "/sandbox", "sandboxPolicy": sandboxPolicy, "timeoutMs": 10000, "outputBytesCap": 4096})
+		if checks.negativeControl {
+			var failure struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(response.Error, &failure) != nil || failure.Message != "failed to spawn command: Permission denied (os error 13)" {
+				t.Fatal("negative control did not reproduce the device denial")
+			}
+			continue
+		}
+		var result struct {
+			ExitCode int    `json:"exitCode"`
+			Stdout   string `json:"stdout"`
+		}
+		if response.Error != nil || json.Unmarshal(response.Result, &result) != nil || result.ExitCode != 0 {
+			t.Fatal("provider-bound native command failed")
+		}
+		var observations map[string]string
+		if json.Unmarshal([]byte(result.Stdout), &observations) != nil {
+			t.Fatal("invalid command observations")
+		}
+		expected := map[string]string{"workspaceWrite": "denied", "outsideWrite": "denied", "nullRead": "allowed", "nullWrite": "allowed", "zeroRead": "denied", "inetSocket": "denied", "rawSocket": "denied", "userNamespace": "denied"}
+		if mode == "workspaceWrite" {
+			expected["workspaceWrite"] = "allowed"
+		}
+		if len(observations) != len(expected) {
+			t.Fatal("incomplete command observations")
+		}
+		for key, want := range expected {
+			if observations[key] != want {
+				t.Errorf("%s %s: got %q, want %q", mode, key, observations[key], want)
+			}
+		}
+	}
+	if !checks.negativeControl {
+		if checks.owner {
+			verifyCandidateProcessOwner(t, &rpc)
+		}
+		verifyCandidateArtifactExport(t, ctx, &rpc, provider, ref, runID)
+		if checks.source {
+			verifyCandidateWorkspaceRuntime(t, &rpc)
+			if checks.changes {
+				verifyCandidateWorkspaceChanges(t, ctx, &rpc, provider, ref)
+			}
+		}
+		if checks.owner {
+			verifyOwnedWorkspaceQuiescence(t, ctx, &rpc, provider, ref, session.(interface{ Quiesce(context.Context) error }))
+		}
 	}
 }
 
