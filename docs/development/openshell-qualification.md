@@ -5,7 +5,7 @@ The [local release manifest](../../deploy/openshell/local/release.json) pins Ope
 | Gate | Recorded evidence | Required to advance 0.1.12 |
 | --- | --- | --- |
 | Ordinary release smoke | The [main-branch workflow](https://github.com/asabla/dataground/actions/runs/52205272752/attempts/1) records successful synthetic execution, cleanup and upload of a receipt for commit `c94b3321b4d301431f414cd6372e4f4880bd9e43`. | Review the attempt-specific receipt against the clean source revision with the [existing receipt procedure](openshell-local.md#openshell-0112-credential-evidence-candidate). Retain the exact receipt and verified run identity for later review. |
-| Credential non-exposure | The incorporated [v3 evidence](../../deploy/openshell/evidence/openshell-credential-non-exposure-v3.json) applies to its exact 0.0.86 profile. The dedicated [0.1.12 workflow](../../.github/workflows/openshell-0112-qualification.yml) produces attempt-specific synthetic qualification receipts. | Independently review a successful main-branch attempt, verify the receipt and exact input bytes, and incorporate a reviewed acceptance record. |
+| Credential non-exposure | The incorporated [v3 evidence](../../deploy/openshell/evidence/openshell-credential-non-exposure-v3.json) applies to its exact 0.0.86 profile. The [retained 0.1.12 receipt](#receipt-for-independent-review) records the successful synthetic qualification run. | Independently verify the receipt, source revision, pinned inputs and cleanup evidence, then record approval in the evidence pull request. |
 | Native runtime | The stock runtime evidence verifier and manifest contract exist. The [compatibility candidate](codex-compatibility.md) has independent native and offline checks for its exact image and supervisor combinations. | Record conformance for the exact proposed CLI, gateway, supervisor, sandbox image and provider binding. Require verified command/file behavior and denied effects, normalized runtime events, interruption, cancellation, failure, artifact behavior and cleanup. Use the reviewed [runtime evidence and scope-bound manifest contract](openshell-local.md#exact-runtime-certification-manifests) for the applicable profile. |
 | Workspace operations | The [source and owned-export acceptance profiles](local-runtime-acceptance.md#owned-runtime-and-change-export-acceptance) bind exact image and helper contracts for the existing development profiles. | Prove source installation and exact replay, rejection across scopes, native owner teardown, binary change export, and cleanup before deletion against the proposed release's exact images and policy. Bind the evidence to the corresponding signed acceptance, source grant and execution plan before enabling the workspace profile. |
 
@@ -23,5 +23,19 @@ node scripts/check-openshell-0112-qualification.mjs --report "$qualification_rep
 ```
 
 For acceptance review, select a successful main-branch workflow attempt. Check out the exact GitHub revision and download the receipt named `openshell-0112-synthetic-qualification-<run-id>-<attempt>`. Run `node scripts/check-openshell-0112-qualification.mjs --check <receipt.json>` and compare the file SHA-256 with that attempt's job summary. Compare the receipt's repository, workflow path, revision, run, attempt and event with GitHub's run metadata. Retain the verified receipt, run URL and digest before the artifact expires. The receipt contains content-free coverage and cleanup observations. Independent review, model-backed conformance and workspace acceptance remain separate gates.
+
+## Receipt for independent review
+
+The [retained version 2 receipt](../../deploy/openshell/evidence/openshell-0112-synthetic-qualification-52284621408-1.json) records nonempty scans of all seven surfaces using generated credentials, including 6,522 sandbox-log bytes. Every scan completed with zero matches. The receipt confirms removal of the sandbox, provider, verifier workspace and gateway. The workflow also checked Docker and workspace residue before uploading the artifact.
+
+| Provenance | Value |
+| --- | --- |
+| Main source revision | `47e6cd396606bf0bc3aa417322ffa5f56bf29d29` |
+| Workflow attempt | [52284621408, attempt 1](https://github.com/asabla/dataground/actions/runs/52284621408/attempts/1) |
+| Uploaded artifact | [18045561740](https://github.com/asabla/dataground/actions/runs/52284621408/artifacts/18045561740) |
+| Archive SHA-256 | `c40bb75d0ec204f84e123a2488cdaf109518e2649765c8a36ca0bf0c289dfa1f` |
+| Receipt SHA-256 | `0f5809fd0a6e42f03b9978f890d42142632cea8d62d24890bc3d04ac3667d436` |
+
+Repository tests verify the retained bytes, pinned qualification inputs and recorded workflow identity. The independent reviewer should compare these values with the [workflow job](https://github.com/asabla/dataground/actions/runs/52284621408/job/161692939119) and record approval on the evidence pull request.
 
 After acceptance, review a separate governed-worker cutover. It needs an end-to-end governed run from fresh provisioning through publication, invocation, cancellation, artifact or workspace export and cleanup, including restart or lost acknowledgement recovery. Exercise rollback to the prior accepted deployment and capture the outcome with exact source revisions and image digests. The release manifest and runtime eligibility stay separate throughout that review.
