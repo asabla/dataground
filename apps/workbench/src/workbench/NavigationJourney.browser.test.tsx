@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 import type { DataGroundClient } from "../contracts/client";
 import { DevelopmentWorkbench } from "./DevelopmentWorkbench";
 import { routeHash } from "./navigation";
@@ -637,6 +638,32 @@ it("opens an exact revision outside the list and retains it across service views
     "Revision 3",
   );
 });
+
+it("keeps a linked revision and restores tab focus through keyboard navigation", async () => {
+  const source = revisionFixture();
+  const versionsRoute = revisionRoute("versions");
+  window.history.replaceState(null, "", versionsRoute);
+  await render(source.client);
+  const tabs = host.querySelector('[role="tablist"][aria-label="Service views"]');
+  const versions = tabs?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  expect(versions?.textContent).toBe("Versions");
+  versions?.focus();
+  await act(async () => userEvent.keyboard("{ArrowRight}"));
+  const deployments = document.activeElement;
+  expect(deployments?.textContent).toBe("Deployments");
+  expect(versions?.getAttribute("aria-selected")).toBe("true");
+  expect(window.location.hash).toBe(versionsRoute);
+
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(deployments?.getAttribute("aria-selected")).toBe("true");
+  expect(window.location.hash).toBe(revisionRoute("deployments"));
+
+  await visit(versionsRoute);
+  expect(document.activeElement).toBe(versions);
+  expect(versions?.getAttribute("aria-selected")).toBe("true");
+  expect(source.reads.filter((path) => path.endsWith("/{revisionId}"))).toHaveLength(1);
+});
+
 it("does not replace a linked revision with a late newest-revision list", async () => {
   let finish!: (value: unknown) => void;
   const source = revisionFixture(
