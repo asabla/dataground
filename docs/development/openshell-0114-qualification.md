@@ -98,18 +98,22 @@ The [standalone v5 verifier](local-runtime-acceptance.md#openshell-0114-standalo
 
 ## Published Linux amd64 candidate
 
-[Publication 52361860142, attempt 1](https://github.com/asabla/dataground/actions/runs/52361860142/attempts/1)
-built the workspace-export image at `31d9847789cb15bb74ad0e7cdde0c166fc8ad087`.
-The [native job](https://github.com/asabla/dataground/actions/runs/52361860142/job/161955597077)
+This candidate checks Landlock and per-task child visibility before native
+startup. The [previous publication](https://github.com/asabla/dataground/blob/d67a3411c3129a5a54a1223cf19cc26e51970525/docs/development/openshell-0114-qualification.md#published-linux-amd64-candidate)
+predates that check. Keep its evidence separate.
+
+[Publication 52390421696, attempt 1](https://github.com/asabla/dataground/actions/runs/52390421696/attempts/1)
+built the workspace-export image at `d67a3411c3129a5a54a1223cf19cc26e51970525`.
+The [native job](https://github.com/asabla/dataground/actions/runs/52390421696/job/162053269308)
 tested the candidate and a separate process-owner fixture. The
-[publication job](https://github.com/asabla/dataground/actions/runs/52361860142/job/161964765610)
+[publication job](https://github.com/asabla/dataground/actions/runs/52390421696/job/162060771672)
 published and attested the candidate.
 
 | Identity | Digest |
 | --- | --- |
-| `ghcr.io/asabla/dataground-codex-candidate` manifest | `sha256:6c0d2cf8b8b1e216e803a130689ccd69ed9cd4dd0728c4c903c9fbd59784b86e` |
-| Manifest configuration and tested image ID | `sha256:7117f93ce406d8ff5c6c37066df2bf2db32e540fc5ca62fa4a305fb8e1870a73` |
-| Unpublished test fixture to exclude | `sha256:a83c61100e63cf0df28b2ab900f932488e0fd448f1e755675fb7693a07973c92` |
+| `ghcr.io/asabla/dataground-codex-candidate` manifest | `sha256:d9163c8b70a497e1a15f42794c9dc549b347024111b4343ae2e81dbda69644d4` |
+| Manifest configuration and tested image ID | `sha256:607684b3ffcabdfb342404f481d72239a24f5a6394c8476551043ae7afaa874a` |
+| Unpublished test fixture to exclude | `sha256:7988afa8736f9f08573a73c0b2a6f8704d4e659309812aa494231c7313c52468` |
 
 The [published candidate scan](../../.github/workflows/openshell-0114-publication.yml)
 verifies the GitHub signature, completed workflow attempt, helper revisions

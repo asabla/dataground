@@ -25,10 +25,10 @@ jobs:
     # Review these pins together. Neither a tag nor the latest successful run
     # identifies the source whose collector must produce the observation.
     env:
-      SOURCE_COMMIT: 31d9847789cb15bb74ad0e7cdde0c166fc8ad087
-      PUBLICATION_RUN: "52361860142"
+      SOURCE_COMMIT: d67a3411c3129a5a54a1223cf19cc26e51970525
+      PUBLICATION_RUN: "52390421696"
       PUBLICATION_ATTEMPT: "1"
-      MANIFEST_DIGEST: sha256:6c0d2cf8b8b1e216e803a130689ccd69ed9cd4dd0728c4c903c9fbd59784b86e
+      MANIFEST_DIGEST: sha256:d9163c8b70a497e1a15f42794c9dc549b347024111b4343ae2e81dbda69644d4
     steps:
       - name: Check out the exact published source
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
