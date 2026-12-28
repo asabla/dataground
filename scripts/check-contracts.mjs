@@ -351,6 +351,22 @@ const validateAuditExportRevocationSourceCredential = ajv.compile(
   auditExportRevocationSourceCredential,
 );
 const fixtureManifest = await readJson("contracts/fixtures/manifest.json");
+const semanticParity = await readJson("contracts/fixtures/semantic-parity.json");
+const fixturesByFile = new Map(fixtureManifest.fixtures.map((fixture) => [fixture.file, fixture]));
+for (const [cases, schema] of [
+  [semanticParity.events, "EventEnvelope"],
+  [[{ file: semanticParity.pendingQuestion, valid: true }], "InvocationQuestion"],
+  [semanticParity.questionAnswers, "AnswerInvocationQuestionRequest"],
+]) {
+  for (const { file, valid } of cases) {
+    const fixture = fixturesByFile.get(file);
+    assert.deepEqual(
+      { schema: fixture?.schema, valid: fixture?.valid },
+      { schema, valid },
+      `semantic fixture ${file} must match the canonical fixture manifest`,
+    );
+  }
+}
 const validRecipientTrustFixture = await readJson(
   "contracts/fixtures/valid/audit-export-recipient-trust.json",
 );
