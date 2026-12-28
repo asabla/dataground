@@ -15,7 +15,7 @@ import (
 )
 
 func TestSharedAdapterContract(t *testing.T) {
-	runtimetest.Run(t, codexContractFixture, runtimetest.Features{Approvals: true, Questions: true})
+	runtimetest.Run(t, codexContractFixture, runtimetest.Features{Approvals: true, Questions: true, StructuredOutput: true})
 }
 
 func codexContractFixture(t *testing.T, scenario runtimetest.Scenario) runtimetest.Fixture {
@@ -25,12 +25,29 @@ func codexContractFixture(t *testing.T, scenario runtimetest.Scenario) runtimete
 	const threadID = runtimetest.NativeCanary + "thread"
 	const turnID = runtimetest.NativeCanary + "turn"
 	session := newScriptedSession(t, func(server *scriptServer) {
-		server.completeStart(threadID, turnID)
+		turn := server.readTurnStart(threadID)
+		if scenario == runtimetest.StructuredOutput || scenario == runtimetest.InvalidOutput {
+			var request struct {
+				Schema map[string]any `json:"outputSchema"`
+			}
+			server.decodeParams(turn, &request)
+			if !reflect.DeepEqual(request.Schema, runtimetest.OutputSchema()) {
+				t.Fatal("output schema changed on the native wire")
+			}
+		}
+		server.acceptTurnStart(turn.ID, threadID, turnID)
 		<-release
 		complete := func(status string) {
 			server.notify("turn/completed", map[string]any{"threadId": threadID, "turn": map[string]any{"id": turnID, "status": status, "error": map[string]any{"message": runtimetest.NativeCanary + "error"}}})
 		}
 		switch scenario {
+		case runtimetest.StructuredOutput, runtimetest.InvalidOutput:
+			text := runtimetest.StructuredOutputText
+			if scenario == runtimetest.InvalidOutput {
+				text = runtimetest.InvalidOutputText
+			}
+			server.notify("item/completed", nativeMessageParams(threadID, turnID, runtimetest.NativeCanary+"structured", text, "final_answer"))
+			complete("completed")
 		case runtimetest.PlanUpdates:
 			for _, status := range []string{"pending", "inProgress", "completed"} {
 				params := map[string]any{"threadId": threadID, "turnId": turnID, "explanation": "Progress.", "plan": []any{map[string]any{"step": runtimetest.OutputText, "status": status}}}

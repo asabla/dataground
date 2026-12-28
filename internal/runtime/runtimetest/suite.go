@@ -38,16 +38,31 @@ const (
 	Question          Scenario = "question-answer"
 	RejectApproval    Scenario = "unsupported-approval"
 	RejectQuestion    Scenario = "unsupported-question"
+	StructuredOutput  Scenario = "structured-output"
+	InvalidOutput     Scenario = "nonconforming-structured-output"
+	RejectSchema      Scenario = "unsupported-output-schema"
 )
 
 // NativeCanary belongs in fixture-native identifiers, paths, commands, and
 // errors, never in intentionally public text. Normalization must remove it.
 const NativeCanary = "dg-native-private-"
 const OutputText = "Conformance output."
+const StructuredOutputText = `{"count":3}`
+const InvalidOutputText = `{"count":"three"}`
 
 // Features describes this test configuration, not a certified capability
-// profile. Disabled interactions must be rejected before a turn is admitted.
-type Features struct{ Approvals, Questions bool }
+// profile. Disabled capabilities must be rejected before a turn is admitted.
+type Features struct{ Approvals, Questions, StructuredOutput bool }
+
+// OutputSchema returns fresh schema data for the structured output cases.
+func OutputSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"properties":           map[string]any{"count": map[string]any{"type": "integer"}},
+		"required":             []any{"count"},
+		"additionalProperties": false,
+	}
+}
 
 // Fixture starts one native session. It emits lifecycle.started during Start,
 // then waits for Release before delivering the scenario. Verify checks native
@@ -78,6 +93,11 @@ func Run(t *testing.T, factory Factory, features Features) {
 	} else {
 		scenarios = append(scenarios, RejectQuestion)
 	}
+	if features.StructuredOutput {
+		scenarios = append(scenarios, StructuredOutput, InvalidOutput)
+	} else {
+		scenarios = append(scenarios, RejectSchema)
+	}
 	for _, scenario := range scenarios {
 		t.Run(string(scenario), func(t *testing.T) { run(t, factory(t, scenario), scenario) })
 	}
@@ -100,10 +120,13 @@ func run(t *testing.T, f Fixture, scenario Scenario) {
 		request.QuestionMode = dgruntime.QuestionInteractive
 		request.QuestionTimeout = time.Minute
 	}
-	if scenario == RejectApproval || scenario == RejectQuestion {
+	if scenario == StructuredOutput || scenario == InvalidOutput || scenario == RejectSchema {
+		request.OutputSchema = OutputSchema()
+	}
+	if scenario == RejectApproval || scenario == RejectQuestion || scenario == RejectSchema {
 		turn, err := f.Adapter.Start(ctx, request)
 		if err == nil || turn != nil {
-			t.Fatal("unsupported interaction was admitted")
+			t.Fatal("unsupported capability was admitted")
 		}
 		requireSafeError(t, err)
 		if err := f.Adapter.Close(); err != nil {
@@ -158,6 +181,18 @@ func run(t *testing.T, f Fixture, scenario Scenario) {
 	}
 	f.Release()
 	switch scenario {
+	case StructuredOutput, InvalidOutput:
+		want := StructuredOutputText
+		if scenario == InvalidOutput {
+			// A native success does not establish that the result matches the
+			// schema. The worker validates the preserved final output.
+			want = InvalidOutputText
+		}
+		message, err := dgruntime.ParseCompletedMessage(stream.next(dgruntime.MessageCompletedEvent).Payload)
+		if err != nil || message.Text != want || message.Phase != "final" {
+			t.Fatal("structured output changed", message, err)
+		}
+		stream.next("lifecycle.succeeded")
 	case PlanUpdates:
 		for _, status := range []string{"pending", "in_progress", "completed"} {
 			plan, err := dgruntime.ParsePlanSnapshot(stream.next(dgruntime.PlanUpdatedEvent).Payload)
