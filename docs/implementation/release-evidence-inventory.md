@@ -6,8 +6,8 @@ Use this inventory with the [normative decisions](../architecture/decision-regis
 
 | Scope | Evidence and eligibility |
 | --- | --- |
-| Ordinary development release | The 0.1.12 local topology has a successful [main-branch synthetic smoke run](https://github.com/asabla/dataground/actions/runs/52205272752/attempts/1). Use its exact [release qualification record](../development/openshell-qualification.md) to review the inputs and separate acceptance prerequisites. |
-| Pending candidate | A pinned and archived 0.1.12 candidate can enter qualification. It requires independently reviewed credential, runtime and applicable workspace evidence before a governed cutover. |
+| Ordinary development release | The [0.1.14 local profile](../development/openshell-local.md) uses the [0.1.14 candidate](../../deploy/openshell/credential-evidence/0.1.14-candidate.json) for synthetic smoke receipts. Full credential qualification, runtime and workspace acceptance remain open. |
+| Pending candidate | The archived [0.1.12 qualification receipt](../development/openshell-qualification.md#receipt-for-independent-review) awaits independent review. It requires independently reviewed credential, runtime and applicable workspace evidence before a governed cutover. |
 | Governed development | The governed worker's 0.0.86 boundary has incorporated [credential non-exposure evidence](../../deploy/openshell/evidence/openshell-credential-non-exposure-v3.json) for its exact profile. Activation also requires the applicable runtime acceptance, exact scoped plan and authority. The [local signed candidate profiles](../development/local-runtime-acceptance.md) have distinct evidence and limits. |
 | Production eligibility | The current inputs leave production blocked. A release must satisfy the complete review, deployment and operational evidence for the declared product and runtime profiles. |
 

@@ -1,10 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import {
-  checkCredentialCandidate,
-  readCredentialCandidate,
-} from "./openshell-credential-candidate.mjs";
+import { checkCredentialCandidates } from "./openshell-credential-candidate.mjs";
 import { checkCredentialCanaryV3 } from "./openshell-profile/credential-canary-v3.mjs";
 import {
   checkCredentialEvidenceV3,
@@ -23,7 +20,7 @@ const profile = JSON.parse(
   await readFile(resolve(root, "deploy/openshell/development-profile.json"), "utf8"),
 );
 const packageJSON = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
-const failures = await checkCredentialCandidate(await readCredentialCandidate());
+const failures = await checkCredentialCandidates();
 const fail = (message) => failures.push(message);
 
 await checkDevelopmentProfileV1(root, profile, fail);

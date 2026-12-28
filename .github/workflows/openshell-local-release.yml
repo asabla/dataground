@@ -42,7 +42,7 @@ concurrency:
 jobs:
   local-release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -69,8 +69,10 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 --max-redirs 5 \
             --proto '=https' --tlsv1.2 "$source/v$version/$asset" --output "$package"
           printf '%s  %s\n' "$digest" "$package" | sha256sum --check --strict -
-          dpkg-deb --extract "$package" "$RUNNER_TEMP/openshell"
-          printf '%s\n' "$RUNNER_TEMP/openshell/usr/bin" >>"$GITHUB_PATH"
+          bin=$(mktemp -d "$RUNNER_TEMP/openshell.XXXXXXXX")
+          tar -xzf "$package" --no-same-owner -C "$bin" openshell
+          test "$("$bin/openshell" --version)" = "openshell $version"
+          printf '%s\n' "$bin" >>"$GITHUB_PATH"
 
       - name: Exercise the checked release with synthetic credentials
         run: bash scripts/openshell-local-release-test.sh
@@ -88,6 +90,7 @@ jobs:
           receipt="$RUNNER_TEMP/openshell-local-release-receipt.json"
           node scripts/openshell-local-release-receipt.mjs write "$receipt"
           node scripts/openshell-local-release-receipt.mjs check "$receipt"
+          sha256sum "$receipt" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload local release smoke receipt
         if: steps.qualification.outputs.matches == 'true'

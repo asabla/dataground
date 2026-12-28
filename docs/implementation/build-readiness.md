@@ -11,7 +11,7 @@
 | Frontend | Agent Workbench development journeys implemented | Verify deployed authentication, controller and observer behavior, recovery and complete accessibility. Notebook and Jupyter journeys remain open. |
 | Implementation stack | Contract-core ready | Go control plane, deterministic reference runtime and TypeScript/React workbench are established; runtime sidecars remain evidence-driven |
 | Reference S3 and Iceberg implementations | Development S3 subset under conformance; production selection still required | Preserve the vendor-neutral harness, expand it through ADR-035, certify an authenticated self-hosted S3 implementation plus a replacement, and separately select the Iceberg catalog |
-| Exact runtime versions | Development profiles pinned | Ordinary local smoke uses OpenShell 0.1.12. The governed development worker has a separate 0.0.86 boundary. Track runtime acceptance and production eligibility in the [release evidence inventory](release-evidence-inventory.md). |
+| Exact runtime versions | Development profiles pinned | Ordinary local smoke uses OpenShell 0.1.14. The governed development worker has a separate 0.0.86 boundary. Track runtime acceptance and production eligibility in the [release evidence inventory](release-evidence-inventory.md). |
 | Capacity and SLO numbers | Pilot input required | Define test hardware and measure; do not invent targets |
 | Production identity and workload identity | Deployment input required | Select IdP, token exchange, certificate issuer, and trust domains |
 | Retention, RPO/RTO, residency | Operator input required | Record per deployment profile before production approval |

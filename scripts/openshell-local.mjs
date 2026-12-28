@@ -180,7 +180,8 @@ function requirePinnedOpenShell() {
 }
 
 function runCompose(action, jwtPath) {
-  const composeAction = action === "up" ? ["up", "--detach"] : ["down", "--remove-orphans"];
+  const composeAction =
+    action === "up" ? ["up", "--build", "--detach"] : ["down", "--remove-orphans"];
   const result = spawnSync("docker", [...composeArguments, ...composeAction], {
     env: { ...process.env, DATAGROUND_OPENSHELL_LOCAL_JWT_PATH: jwtPath },
     shell: false,

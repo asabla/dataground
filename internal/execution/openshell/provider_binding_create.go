@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/asabla/dataground/internal/execution"
+	"github.com/asabla/dataground/internal/security/canaryprofile"
 )
 
 const credentialProviderRecoveryTimeout = 30 * time.Second
@@ -50,7 +51,7 @@ func (provider *Provider) CreateQualificationCredentialProvider(
 	ctx context.Context,
 	request execution.CredentialEvidenceProviderRequest,
 ) (execution.ProviderBinding, error) {
-	return provider.createCredentialEvidenceProvider(ctx, request, WorkspaceCLIVersion,
+	return provider.createCredentialEvidenceProvider(ctx, request, canaryprofile.QualificationVersion,
 		"dataground-codex-chatgpt", []string{"CHATGPT_ACCOUNT_ID", "OPENAI_API_KEY"})
 }
 

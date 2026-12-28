@@ -11,26 +11,27 @@ import (
 	"time"
 
 	"github.com/asabla/dataground/internal/execution"
+	"github.com/asabla/dataground/internal/security/canaryprofile"
 )
 
 const (
-	WorkspaceCLIVersion = "0.1.12"
+	WorkspaceCLIVersion = "0.1.14"
 	localWorkspace      = "default"
 	workspacePageSize   = 100
 	workspacePageLimit  = 16
 )
 
 func (provider *Provider) usesWorkspaceCLI() bool {
+	return strings.TrimPrefix(provider.expected, "v") == "0.1.9" || provider.requiresPublishedHostKey()
+}
+
+func (provider *Provider) requiresPublishedHostKey() bool {
 	switch strings.TrimPrefix(provider.expected, "v") {
-	case "0.1.9", WorkspaceCLIVersion:
+	case canaryprofile.QualificationVersion, WorkspaceCLIVersion:
 		return true
 	default:
 		return false
 	}
-}
-
-func (provider *Provider) requiresPublishedHostKey() bool {
-	return strings.TrimPrefix(provider.expected, "v") == WorkspaceCLIVersion
 }
 
 func (provider *Provider) sandboxName(isolationDomainID, operationID string) string {
