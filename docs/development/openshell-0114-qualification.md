@@ -95,3 +95,26 @@ The credential scan used the stock workload. The Linux amd64 native job built th
 **No 0.1.14 runtime acceptance can be issued from these inputs.** The [owned workspace v4 verifier](local-runtime-acceptance.md#owned-runtime-and-change-export-acceptance) binds the [checked 0.0.86 profile](../../deploy/openshell/development-profile.json), independently verified ARM64 publications and a fresh model-backed v7 diagnostic. It also requires operator-pinned trust and an authorized reviewer's signature for one service revision. The synthetic receipts cannot replace the diagnostic, and the historical ARM64 diagnostics are outside the 24-hour window.
 
 The [standalone v5 verifier](local-runtime-acceptance.md#openshell-0114-standalone-acceptance) now defines the Linux amd64 evidence required for 0.1.14. A reviewer still needs a signed Codex publication, a seven-surface synthetic scan of that exact image, the pinned stock supervisor and a fresh model-backed v9 diagnostic. The native job above used a disposable test layer and cannot supply those proofs. Keep the existing worker pin until independent acceptance, governed lifecycle verification and rollback review are complete.
+
+## Published Linux amd64 candidate
+
+[Publication 52361860142, attempt 1](https://github.com/asabla/dataground/actions/runs/52361860142/attempts/1)
+built the workspace-export image at `31d9847789cb15bb74ad0e7cdde0c166fc8ad087`.
+The [native job](https://github.com/asabla/dataground/actions/runs/52361860142/job/161955597077)
+tested the candidate and a separate process-owner fixture. The
+[publication job](https://github.com/asabla/dataground/actions/runs/52361860142/job/161964765610)
+published and attested the candidate.
+
+| Identity | Digest |
+| --- | --- |
+| `ghcr.io/asabla/dataground-codex-candidate` manifest | `sha256:6c0d2cf8b8b1e216e803a130689ccd69ed9cd4dd0728c4c903c9fbd59784b86e` |
+| Manifest configuration and tested image ID | `sha256:7117f93ce406d8ff5c6c37066df2bf2db32e540fc5ca62fa4a305fb8e1870a73` |
+| Unpublished test fixture to exclude | `sha256:a83c61100e63cf0df28b2ab900f932488e0fd448f1e755675fb7693a07973c92` |
+
+The [published candidate scan](../../.github/workflows/openshell-0114-publication.yml)
+verifies the GitHub signature, completed workflow attempt, helper revisions
+and stock supervisor before running seven synthetic checks on the pulled
+image. Review the job summary only after the cleanup step passes. For
+[standalone v5 acceptance](local-runtime-acceptance.md#collect-a-v9-diagnostic),
+an operator must still review the trust pins, collect a fresh scan together
+with the local model diagnostic and obtain independent approval.
