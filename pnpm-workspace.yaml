@@ -6,10 +6,12 @@ minimumReleaseAge: 1440
 
 overrides:
   # Preserve each dependent package's major line while enforcing patched releases.
-  brace-expansion@2.1.2: 2.1.4
-  brace-expansion@5.0.7: 5.0.9
-  fast-uri: 3.1.5
-  js-yaml: 4.3.0
+  brace-expansion@2: 2.1.7
+  fast-uri@3: 3.1.9
+  js-yaml@4: 4.3.2
+  # This plugin release removes the vulnerable glob and minimatch dependency chain.
+  "@storybook/react-vite@10.6.11>@joshwooding/vite-plugin-react-docgen-typescript": 0.9.1
+  "@vitest/browser@4.1.12>ws": 8.23.4
 
 allowBuilds:
   esbuild: true
