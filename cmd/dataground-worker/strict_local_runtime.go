@@ -61,18 +61,6 @@ func (config strictLocalRuntimeConfig) valid() bool {
 		cleanAbsoluteAcceptancePath(config.topology.DockerBinary) &&
 		!strings.ContainsRune(config.topology.DockerBinary, os.PathListSeparator)
 }
-func (config localRuntimeAcceptanceConfig) acceptanceProfile() string {
-	if config.workspaceExport {
-		return ownedWorkspaceRuntimeProfile
-	}
-	if config.workspaceSource {
-		return workspaceLocalRuntimeProfile
-	}
-	if config.strict != nil {
-		return strictLocalRuntimeProfile
-	}
-	return localRuntimeProfile
-}
 
 type runtimeDeploymentObservation interface {
 	Check(context.Context) error

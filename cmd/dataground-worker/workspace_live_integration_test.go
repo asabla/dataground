@@ -103,7 +103,7 @@ func runGovernedWorkspaceLiveInvocation(t *testing.T, journey liveWorkspaceJourn
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	acceptance, err := loadLocalRuntimeAcceptanceConfig(os.LookupEnv)
-	if err != nil || acceptance == nil || !acceptance.workspaceSource || acceptance.strict == nil || acceptance.workspaceExport != ownedWorkspace {
+	if err != nil || acceptance == nil || !acceptance.profile.sourceEnabled() || acceptance.strict == nil || acceptance.profile.exportEnabled() != ownedWorkspace {
 		t.Fatal("exact source acceptance configuration is required", err)
 	}
 	var envelope struct {

@@ -18,11 +18,11 @@ const workspacePlanEnvironment = "DATAGROUND_WORKSPACE_PLAN_DIGEST"
 const workspaceGrantEnvironment = "DATAGROUND_WORKSPACE_SOURCE_GRANT_GENERATION"
 
 func (config workerConfig) sourceEnabled() bool {
-	return config.localAcceptance != nil && config.localAcceptance.workspaceSource
+	return config.localAcceptance != nil && config.localAcceptance.profile.sourceEnabled()
 }
 
 func (config workerConfig) exportEnabled() bool {
-	return config.localAcceptance != nil && config.localAcceptance.workspaceExport
+	return config.localAcceptance != nil && config.localAcceptance.profile.exportEnabled()
 }
 
 func (config *workerConfig) loadWorkspacePins(lookup environmentLookup) error {
@@ -43,10 +43,10 @@ func (config *workerConfig) loadWorkspacePins(lookup environmentLookup) error {
 }
 
 func (store governedExecutionPlanStore) validPlan(plan execution.ExecutionPlan) bool {
-	if store.acceptanceProfile != workspaceLocalRuntimeProfile && store.acceptanceProfile != ownedWorkspaceRuntimeProfile {
+	if !governedProfile(store.acceptanceProfile).sourceEnabled() {
 		return store.workspacePlanDigest == "" && validGovernedDevelopmentPlan(plan, store.candidateImage, store.acceptanceProfile)
 	}
-	if !workspacePlanDigestPattern.MatchString(store.workspacePlanDigest) || !validPublicationDevelopmentPlan(plan, localRuntimeAcceptanceConfig{workspaceSource: true, image: store.candidateImage}) {
+	if !workspacePlanDigestPattern.MatchString(store.workspacePlanDigest) || !validPublicationDevelopmentPlan(plan, localRuntimeAcceptanceConfig{profile: governedProfile(store.acceptanceProfile), image: store.candidateImage}) {
 		return false
 	}
 	digest, err := execution.DigestExecutionPlan(plan)
@@ -73,7 +73,7 @@ func (config workerConfig) workspacePreparer(store reconcile.InvocationWorkspace
 
 func (config workerConfig) workspaceConfiguration(plan execution.ExecutionPlan) (reconcile.InvocationWorkspaceConfig, error) {
 	target := config.runtimeTarget()
-	if !config.sourceEnabled() || config.workspaceGrantGeneration < 1 || plan.IsolationDomainID != target.isolationDomainID || plan.RevisionID != target.revisionID || !(governedExecutionPlanStore{candidateImage: config.localAcceptance.image, acceptanceProfile: config.localAcceptance.acceptanceProfile(), workspacePlanDigest: config.workspacePlanDigest}).validPlan(plan) {
+	if !config.sourceEnabled() || config.workspaceGrantGeneration < 1 || plan.IsolationDomainID != target.isolationDomainID || plan.RevisionID != target.revisionID || !(governedExecutionPlanStore{candidateImage: config.localAcceptance.image, acceptanceProfile: string(config.localAcceptance.profile), workspacePlanDigest: config.workspacePlanDigest}).validPlan(plan) {
 		return reconcile.InvocationWorkspaceConfig{}, execution.ErrWorkspaceSourceProvisioningUnavailable
 	}
 	return reconcile.InvocationWorkspaceConfig{

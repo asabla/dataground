@@ -22,7 +22,6 @@ import (
 	"github.com/asabla/dataground/internal/reconcile"
 	dgruntime "github.com/asabla/dataground/internal/runtime"
 	"github.com/asabla/dataground/internal/runtime/codex"
-	"github.com/asabla/dataground/internal/security/canaryprofile"
 	"github.com/asabla/dataground/internal/workspace"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -32,7 +31,6 @@ const (
 	workerModeGovernedDevelopment = "governed-development"
 	referenceRuntimeProfile       = "reference/v1"
 
-	governedOpenShellVersion       = canaryprofile.OpenShellVersion
 	governedGatewayDriver          = "docker"
 	governedProviderProfile        = "codex"
 	governedGatewayEndpoint        = "http://127.0.0.1:8080"
@@ -301,14 +299,6 @@ func loadWorkerConfig(lookup environmentLookup) (workerConfig, error) {
 		mode = workerModeReference
 	}
 	config := workerConfig{mode: mode}
-	// This is an assertion of the supported release, not an override. Until the
-	// new evidence is accepted, neither smoke receipts nor local acceptance
-	// profiles authorize a different OpenShell release.
-	if version, configured := lookup("DATAGROUND_OPENSHELL_EXPECTED_VERSION"); configured {
-		if mode != workerModeGovernedDevelopment || version != governedOpenShellVersion {
-			return workerConfig{}, errors.New("DATAGROUND_OPENSHELL_EXPECTED_VERSION must match the accepted governed development release")
-		}
-	}
 	if value, configured := lookup(waitForPublicationEnvironment); configured {
 		if mode != workerModeGovernedDevelopment || (value != "true" && value != "false") {
 			return workerConfig{}, errors.New("publication waiting requires governed-development mode and an explicit true or false value")
@@ -316,6 +306,9 @@ func loadWorkerConfig(lookup environmentLookup) (workerConfig, error) {
 		config.waitForPublication = value == "true"
 	}
 	if mode == workerModeReference {
+		if _, configured := lookup("DATAGROUND_OPENSHELL_EXPECTED_VERSION"); configured {
+			return workerConfig{}, errors.New("DATAGROUND_OPENSHELL_EXPECTED_VERSION requires governed-development mode")
+		}
 		if err := config.loadWorkspacePins(lookup); err != nil {
 			return workerConfig{}, err
 		}
@@ -329,14 +322,14 @@ func loadWorkerConfig(lookup environmentLookup) (workerConfig, error) {
 	if config.isolationDomainID, err = requiredEnvironment(lookup, "DATAGROUND_DEVELOPMENT_ISOLATION_DOMAIN_ID"); err != nil {
 		return workerConfig{}, err
 	}
-	profile, found := lookup("DATAGROUND_DEVELOPMENT_RUNTIME_PROFILE")
-	switch {
-	case !found || profile == governedCertificationProfile:
+	profile, err := selectGovernedProfile(lookup)
+	if err != nil {
+		return workerConfig{}, err
+	}
+	if profile == governedCertificationProfile {
 		config.certification, err = loadRuntimeCertificationConfig(lookup)
-	case profile == localRuntimeProfile || profile == strictLocalRuntimeProfile || profile == workspaceLocalRuntimeProfile || profile == ownedWorkspaceRuntimeProfile:
-		config.localAcceptance, err = loadLocalRuntimeAcceptanceConfig(lookup)
-	default:
-		return workerConfig{}, errors.New("unsupported development runtime profile")
+	} else {
+		config.localAcceptance, err = loadProfileAcceptance(lookup, profile)
 	}
 	if err != nil {
 		return workerConfig{}, err
@@ -517,7 +510,7 @@ func composeWorkerDriver(
 	}
 	openShellProvider := openshell.New(openshell.Config{
 		Binary:           config.openShellBinary,
-		ExpectedVersion:  governedOpenShellVersion,
+		ExpectedVersion:  config.governedProfile().openShellVersion(),
 		PolicyWorkspace:  resources.policyWorkspace,
 		ExportWorkspace:  resources.exportWorkspace,
 		StateStore:       executionStore,

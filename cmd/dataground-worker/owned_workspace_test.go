@@ -85,7 +85,7 @@ func TestOlderAcceptanceRejectsOwnedHelperFields(t *testing.T) {
 					receipt = strictAcceptanceReceipt(*config)
 				}
 				receipt["profile"] = profile
-				if config.workspaceSource {
+				if config.profile.sourceEnabled() {
 					receipt["workspaceSourceContract"] = "dataground.workspace-source-materialization/v1"
 				}
 				receipt[field] = value
