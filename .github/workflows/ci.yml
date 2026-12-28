@@ -106,7 +106,10 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
       - name: Check invocation and runtime concurrency
-        run: go test -race ./internal/lifecycle/invocation ./internal/reconcile ./internal/runtime/codex
+        run: go test -race ./internal/lifecycle/... ./internal/reference ./internal/reconcile ./internal/runtime/codex
+
+      - name: Check synthetic journal delivery permutations
+        run: go test ./internal/reference -run '^$' -fuzz '^FuzzReferenceJournalDelivery$' -fuzztime 5s -parallel 2
 
       - name: Fuzz completed patch events
         run: go test ./internal/runtime -run '^$' -fuzz '^FuzzCompletedPatchRoundTrip$' -fuzztime 5s -parallel 2
