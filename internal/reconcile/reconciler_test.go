@@ -196,6 +196,45 @@ func TestVersionOneInvocationCompletesThroughItsOriginalSingleEffect(t *testing.
 	}
 }
 
+func TestInvocationDeadlineStopsNewEffectsAtExactBoundary(t *testing.T) {
+	deadline := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		name      string
+		offset    time.Duration
+		wantState string
+		wantApply int
+		wantFail  persistence.OperationFailureReason
+	}{
+		{name: "before", offset: -time.Nanosecond, wantState: "running", wantApply: 1},
+		{name: "at", wantState: "failed", wantFail: persistence.OperationFailureDeadline},
+		{name: "after", offset: time.Nanosecond, wantState: "failed", wantFail: persistence.OperationFailureDeadline},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := newFakeStore(persistence.OperationClaim{
+				Kind: persistence.OperationKindInvocation, IsolationDomainID: "iso_test",
+				ID: "op_test", ResourceID: "inv_test", Command: "invoke", ObservedState: "starting",
+				StateMachineVersion: 2, DeadlineAt: deadline, CorrelationID: "corr_test", ActorID: "actor_test",
+			})
+			driver := &fakeDriver{}
+			worker := New(store, driver, "worker-a")
+			worker.now = func() time.Time { return deadline.Add(test.offset) }
+
+			ran, err := worker.RunOne(t.Context(), persistence.OperationKindInvocation)
+			if !ran || err != nil {
+				t.Fatalf("deadline reconciliation = (%t, %v)", ran, err)
+			}
+			if store.claim.ObservedState != test.wantState || store.failureReason != test.wantFail ||
+				driver.applyCount != test.wantApply || store.retryCount != 0 {
+				t.Fatalf("state=%q failure=%q applies=%d retries=%d",
+					store.claim.ObservedState, store.failureReason, driver.applyCount, store.retryCount)
+			}
+			if test.wantApply == 0 && (driver.observeCount != 0 || len(store.effects) != 0) {
+				t.Fatal("expired claim reached the effect boundary")
+			}
+		})
+	}
+}
+
 func TestStaleLeaseCannotAdvance(t *testing.T) {
 	store := newFakeStore(persistence.OperationClaim{
 		Kind: persistence.OperationKindPublication, IsolationDomainID: "iso_test",

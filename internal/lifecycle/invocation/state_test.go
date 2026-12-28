@@ -67,3 +67,23 @@ func TestCancellationPreventsInvocationEffects(t *testing.T) {
 		t.Fatal("terminal invocation allowed a new effect")
 	}
 }
+
+func TestInvocationDuplicateObservationsAndTerminalRetry(t *testing.T) {
+	t.Parallel()
+	for _, state := range []invocation.State{invocation.StateQueued, invocation.StateStarting, invocation.StateRunning, invocation.StateWaiting, invocation.StateCancelling, invocation.StateObserving} {
+		if err := invocation.ValidateTransition(state, state); err != nil {
+			t.Errorf("repeated %q observation: %v", state, err)
+		}
+	}
+	for _, terminal := range []invocation.State{invocation.StateFailed, invocation.StateCancelled, invocation.StateSucceeded} {
+		if !invocation.IsTerminal(terminal) {
+			t.Errorf("%q is not terminal", terminal)
+		}
+		if invocation.CanTransition(terminal, terminal) {
+			t.Errorf("terminal observation %q attempted another transition", terminal)
+		}
+		if got, want := invocation.CanTransition(terminal, invocation.StateQueued), terminal == invocation.StateFailed; got != want {
+			t.Errorf("%q retry allowed=%t, want %t", terminal, got, want)
+		}
+	}
+}

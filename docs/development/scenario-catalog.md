@@ -32,6 +32,12 @@ deferred responses in the order the scenario describes, including after a
 refresh or identity change, so the test controls delivery independently of
 request order.
 
+The `runtime-checks` CI job runs both lifecycle packages, the reference runtime,
+reconciliation and Codex adapter with the race detector. Its bounded fuzz runs
+check repeated and reordered synthetic journal delivery and retain the existing
+patch round trip. The reconciler checks the exact deadline boundary using a
+fixed clock.
+
 The catalog establishes repeatable behavior for synthetic data. Provisioned
 database conformance and accepted live runtime qualification have their own
 [verification and release gates](../implementation/verification-and-release-gates.md).
