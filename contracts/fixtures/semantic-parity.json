@@ -1,0 +1,16 @@
+{
+  "events": [
+    { "file": "valid/event-nanosecond-timestamps.json", "valid": true },
+    { "file": "valid/event-legacy-cancellation-requested.json", "valid": true },
+    { "file": "invalid/event-invalid-calendar-date.json", "valid": false }
+  ],
+  "pendingQuestion": "valid/invocation-question.json",
+  "questionAnswers": [
+    { "file": "valid/answer-invocation-question.json", "valid": true },
+    { "file": "invalid/answer-invocation-question-mixed.json", "valid": false }
+  ],
+  "questionTitles": [
+    { "character": "é", "count": 64, "valid": true },
+    { "character": "é", "count": 65, "valid": false }
+  ]
+}

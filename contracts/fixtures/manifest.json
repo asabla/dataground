@@ -99,6 +99,16 @@
     { "file": "valid/create-workspace.json", "schema": "CreateWorkspaceRequest", "valid": true },
     { "file": "valid/runtime-plan-snapshot.json", "schema": "RuntimePlanSnapshot", "valid": true },
     { "file": "invalid/runtime-plan-status.json", "schema": "RuntimePlanSnapshot", "valid": false },
+    {
+      "file": "valid/event-nanosecond-timestamps.json",
+      "schema": "EventEnvelope",
+      "valid": true
+    },
+    {
+      "file": "invalid/event-invalid-calendar-date.json",
+      "schema": "EventEnvelope",
+      "valid": false
+    },
     { "file": "valid/event-plan-artifact.json", "schema": "EventEnvelope", "valid": true },
     {
       "file": "invalid/event-plan-artifact-routing.json",
