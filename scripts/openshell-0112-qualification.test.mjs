@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -10,6 +12,30 @@ import {
 import { representativeEvidence, verifyEvidence } from "./check-openshell-credential-evidence.mjs";
 
 const contract = await qualificationContract();
+
+test("the retained qualification receipt matches the verified main-branch attempt", async () => {
+  const bytes = await readFile(
+    new URL(
+      "../deploy/openshell/evidence/openshell-0112-synthetic-qualification-52284621408-1.json",
+      import.meta.url,
+    ),
+  );
+  assert.equal(
+    createHash("sha256").update(bytes).digest("hex"),
+    "0f5809fd0a6e42f03b9978f890d42142632cea8d62d24890bc3d04ac3667d436",
+  );
+  assert.deepEqual(
+    verifyReceipt(JSON.parse(bytes), contract, {
+      repository: "asabla/dataground",
+      path: ".github/workflows/openshell-0112-qualification.yml",
+      revision: "47e6cd396606bf0bc3aa417322ffa5f56bf29d29",
+      runID: "52284621408",
+      attempt: "1",
+      event: "push",
+    }),
+    [],
+  );
+});
 
 function fixture() {
   const collection = representativeEvidence();
