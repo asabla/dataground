@@ -20,6 +20,32 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestKernelPrerequisites(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		abi      uintptr
+		errno    unix.Errno
+		children string
+		readErr  error
+		want     bool
+	}{
+		{"minimum", 3, 0, "", nil, true},
+		{"newer", 6, 0, "", nil, true},
+		{"old", 2, 0, "", nil, false},
+		{"absent", ^uintptr(0), unix.ENOSYS, "", nil, false},
+		{"blocked", ^uintptr(0), unix.EPERM, "", nil, false},
+		{"missing children", 3, 0, "", os.ErrNotExist, false},
+		{"unreadable children", 3, 0, "", os.ErrPermission, false},
+		{"unexpected child", 3, 0, "123 ", nil, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if kernelSupported(test.abi, test.errno, []byte(test.children), test.readErr) != test.want {
+				t.Fatal("unexpected native kernel eligibility")
+			}
+		})
+	}
+}
+
 func TestNativeProcessOwnerKernelBoundary(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("dedicated process owner requires an unprivileged test runner")
@@ -30,6 +56,20 @@ func TestNativeProcessOwnerKernelBoundary(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if !kernelReady() {
+		command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNativeProcessOwnerChild$")
+		command.Env = append(os.Environ(), "DATAGROUND_PROCESS_OWNER_CHILD=unsupported")
+		out, err := command.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "OWNER_TEST_OK") {
+			t.Fatalf("unsupported kernel was not rejected: %s (%v)", out, err)
+		}
+		// Native CI and the sandbox fixture (which rejects SKIP) must exercise
+		// actual cleanup even though local kernels may lack these interfaces.
+		if os.Getenv("CI") != "" || os.Getenv("DATAGROUND_TEST_PROCESS_OWNER_REQUIRED") == "true" {
+			t.Fatal("required native kernel prerequisites unavailable")
+		}
+		t.Skip("verified startup denial; live cleanup requires Landlock ABI >= 3 and per-task children")
+	}
 	// This sibling must survive cleanup of the owner's descendants.
 	sibling := exec.CommandContext(ctx, python, "-c", "import time; time.sleep(25)")
 	if err := sibling.Start(); err != nil {
@@ -73,6 +113,13 @@ func TestNativeProcessOwnerChild(t *testing.T) {
 		return
 	}
 	owner, err := New()
+	if mode == "unsupported" {
+		if owner != nil || !errors.Is(err, ErrUnavailable) || activeOwner.Load() != nil {
+			t.Fatal("unsupported host admitted an owner")
+		}
+		fmt.Println("OWNER_TEST_OK")
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
