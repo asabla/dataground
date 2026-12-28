@@ -3,38 +3,11 @@ import { describe, it } from "vitest";
 import { createDataGroundClient, type DataGroundClient } from "../contracts/client";
 import { type InvocationEvent, parseInvocationEventStream, replayInvocationEvents } from "./client";
 
-const reference = {
-  invocationId: "inv_00000000000000000001",
-  isolationDomainId: "iso_00000000000000000001",
-};
-
-function event(sequence: number, type = "lifecycle.started"): InvocationEvent {
-  return {
-    actorId: "reference-runtime",
-    correlationId: "correlation-fixture",
-    id: `evt_${sequence.toString(36).padStart(20, "0")}`,
-    invocationId: reference.invocationId,
-    isolationDomainId: reference.isolationDomainId,
-    occurredAt: "2026-08-14T12:00:00Z",
-    payload: { message: "Reference runtime started." },
-    recordedAt: "2026-08-14T12:00:00.001Z",
-    revisionId: "rev_00000000000000000001",
-    schemaVersion: "dataground.event/v1",
-    sequence,
-    serviceId: "svc_00000000000000000001",
-    type,
-  };
-}
-
-function frame(value: InvocationEvent, lineEnding = "\n"): string {
-  return [
-    `id: ${value.sequence}`,
-    `event: ${value.type}`,
-    `data: ${JSON.stringify(value)}`,
-    "",
-    "",
-  ].join(lineEnding);
-}
+import {
+  journalEvent as event,
+  eventFrame as frame,
+  replayReference as reference,
+} from "./fixtures";
 
 describe("invocation event replay client", () => {
   it("parses contiguous scoped SSE frames after the supplied cursor", () => {

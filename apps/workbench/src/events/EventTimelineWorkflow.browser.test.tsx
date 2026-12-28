@@ -4,31 +4,8 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { DataGroundClient } from "../contracts/client";
 import { EventTimelineWorkflow } from "./EventTimelineWorkflow";
 
-const reference = {
-  invocationId: "inv_00000000000000000001",
-  isolationDomainId: "iso_00000000000000000001",
-};
-function page(first: number, count: number, marker = "journal", scope = reference) {
-  return Array.from({ length: count }, (_, index) => {
-    const sequence = first + index;
-    const event = {
-      ...scope,
-      actorId: "reference-runtime",
-      correlationId: "correlation-fixture",
-      id: `evt_${sequence.toString(36).padStart(20, "0")}`,
-      occurredAt: "2026-09-05T12:00:00Z",
-      recordedAt: "2026-09-05T12:00:00Z",
-      payload: { text: `${marker}-${sequence}` },
-      revisionId: "rev_00000000000000000001",
-      schemaVersion: "dataground.event/v1",
-      sequence,
-      serviceId: "svc_00000000000000000001",
-      type: "output.text.delta",
-      source: "runtime",
-    };
-    return `id: ${sequence}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
-  }).join("");
-}
+import { journalPage as page, replayReference as reference } from "./fixtures";
+
 function source() {
   const reads: {
     cursor: number;

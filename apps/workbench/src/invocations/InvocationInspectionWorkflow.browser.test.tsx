@@ -3,13 +3,21 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import type { DataGroundClient } from "../contracts/client";
+import { eventFrame, journalEvent } from "../events/fixtures";
 import type { InvocationQuestionReference } from "../questions";
-import { answeredQuestion, pendingQuestion, questionReference } from "../questions/fixtures";
+import {
+  answeredQuestion,
+  pendingQuestion,
+  questionFixtureTime,
+  questionReference,
+  questionSummary,
+} from "../questions/fixtures";
 import { InvocationInspectionWorkflow } from "./InvocationInspectionWorkflow";
 
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(questionFixtureTime);
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,22 +37,14 @@ afterEach(async () => {
 });
 
 function fixture(withActivity = false) {
-  const event = {
-    invocationId: questionReference.invocationId,
-    isolationDomainId: questionReference.isolationDomainId,
-    actorId: "runtime",
-    correlationId: "cor_review",
-    id: "evt_00000000000000000001",
-    occurredAt: "2026-10-29T00:00:00Z",
-    recordedAt: "2026-10-29T00:00:00Z",
-    payload: { name: "review.lookup" },
-    revisionId: "rev_00000000000000000001",
-    schemaVersion: "dataground.event/v1",
-    sequence: 1,
-    serviceId: "svc_00000000000000000001",
-    type: "activity.tool.started",
-    source: "runtime",
-  };
+  const activity = eventFrame(
+    journalEvent(1, "activity.tool.started", {
+      isolationDomainId: questionReference.isolationDomainId,
+      invocationId: questionReference.invocationId,
+      source: "runtime",
+      payload: { name: "review.lookup" },
+    }),
+  );
   let listed = true;
   let question = pendingQuestion();
   const get = vi.fn(async (path: string) => {
@@ -53,21 +53,7 @@ function fixture(withActivity = false) {
     if (path.endsWith("/questions"))
       return {
         data: {
-          items: listed
-            ? [
-                {
-                  schemaVersion: "dataground.invocation-question-summary/v1",
-                  isolationDomainId: questionReference.isolationDomainId,
-                  invocationId: questionReference.invocationId,
-                  id: question.id,
-                  state: question.state,
-                  version: question.version,
-                  createdAt: question.createdAt,
-                  updatedAt: question.updatedAt,
-                  expiresAt: question.expiresAt,
-                },
-              ]
-            : [],
+          items: listed ? [questionSummary(question)] : [],
         },
         response: new Response(null, { status: 200 }),
       };
@@ -84,12 +70,10 @@ function fixture(withActivity = false) {
       GET: get,
       POST: post,
       fetchInvocationEvents: async () =>
-        new Response(
-          withActivity
-            ? `id: 1\nevent: activity.tool.started\ndata: ${JSON.stringify(event)}\n\n`
-            : "",
-          { status: 200, headers: { "X-DataGround-Has-More": "false" } },
-        ),
+        new Response(withActivity ? activity : "", {
+          status: 200,
+          headers: { "X-DataGround-Has-More": "false" },
+        }),
     } as unknown as DataGroundClient,
     get,
     post,

@@ -1,11 +1,13 @@
-import type { InvocationQuestion } from "./client";
+import type { InvocationQuestion, InvocationQuestionSummary } from "./client";
 
 export const questionReference = {
   isolationDomainId: "iso_00000000000000000001",
   invocationId: "inv_00000000000000000001",
   questionId: "qst_00000000000000000001",
 };
-export function pendingQuestion(now = Date.now()): InvocationQuestion {
+export const questionFixtureTime = Date.parse("2026-09-05T12:00:00Z");
+
+export function pendingQuestion(now = questionFixtureTime): InvocationQuestion {
   return {
     schemaVersion: "dataground.invocation-question/v1",
     id: questionReference.questionId,
@@ -41,5 +43,19 @@ export function answeredQuestion(question: InvocationQuestion): InvocationQuesti
     answeredBy: "usr_00000000000000000001",
     answeredAt: new Date(Date.parse(question.createdAt) + 500).toISOString(),
     updatedAt: new Date(Date.parse(question.createdAt) + 500).toISOString(),
+  };
+}
+
+export function questionSummary(question: InvocationQuestion): InvocationQuestionSummary {
+  return {
+    schemaVersion: "dataground.invocation-question-summary/v1",
+    id: question.id,
+    isolationDomainId: question.isolationDomainId,
+    invocationId: question.invocationId,
+    state: question.state,
+    version: question.version,
+    createdAt: question.createdAt,
+    updatedAt: question.updatedAt,
+    expiresAt: question.expiresAt,
   };
 }

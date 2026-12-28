@@ -2,6 +2,7 @@ package reference_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/asabla/dataground/internal/reference"
@@ -30,6 +31,37 @@ func TestAllReferenceScenariosNormalize(t *testing.T) {
 				if event.Sequence != uint64(index+1) {
 					t.Fatalf("expected sequence %d, got %d", index+1, event.Sequence)
 				}
+			}
+		})
+	}
+}
+
+func TestReferenceScenarioLoadsIndependentJournals(t *testing.T) {
+	t.Parallel()
+
+	for _, scenario := range reference.Scenarios() {
+		t.Run(scenario, func(t *testing.T) {
+			first, err := reference.Load(scenario)
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := reference.Load(scenario)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(first, second) {
+				t.Fatal("fixed scenario produced different journals")
+			}
+			first.Events[0].Payload["message"] = "modified by the caller"
+			first.Events[0].Type = "local override"
+
+			reloaded, err := reference.Load(scenario)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(second, reloaded) || second.Events[0].Payload["message"] == "modified by the caller" ||
+				second.Events[0].Type == "local override" {
+				t.Fatal("editing one journal changed another scenario instance")
 			}
 		})
 	}

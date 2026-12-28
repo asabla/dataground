@@ -4,7 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DataGroundClient } from "../contracts/client";
 import type { InvocationQuestion, InvocationQuestionReference } from "./client";
-import { answeredQuestion, pendingQuestion, questionReference as reference } from "./fixtures";
+import {
+  answeredQuestion,
+  pendingQuestion,
+  questionFixtureTime,
+  questionReference as reference,
+} from "./fixtures";
 import { QuestionWorkflow } from "./QuestionWorkflow";
 
 function source() {
@@ -45,6 +50,7 @@ function source() {
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(questionFixtureTime);
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
@@ -150,7 +156,7 @@ it("clears drafts and discards late reads and receipts across identity, scope an
 });
 it("latches expiry, rejects a last-moment click and never re-enables after the local clock moves back", async () => {
   const transport = source();
-  const now = Date.now();
+  const now = questionFixtureTime;
   const question = pendingQuestion(now);
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   await act(async () =>
