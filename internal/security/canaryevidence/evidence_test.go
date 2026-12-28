@@ -423,3 +423,50 @@ func (backend *sourceBackend) OpenRuntimeErrors(
 ) (io.ReadCloser, error) {
 	return backend.acquire(request)
 }
+
+func TestQualificationRequiresEverySampleAndStillCleansUp(t *testing.T) {
+	for _, surface := range []string{"sandbox-process", "sandbox-environment", "sandbox-filesystem", "provider-arguments", "gateway-logs", "sandbox-logs", "runtime-errors"} {
+		t.Run(surface, func(t *testing.T) {
+			cleaned := 0
+			config := validConfigWithBackend(func(context.Context, CleanupRequest) error { cleaned++; return nil }, &sourceBackend{open: func(request canarysource.Request) (io.ReadCloser, error) {
+				input := "inspected"
+				if request.Surface == surface {
+					input = ""
+				}
+				return io.NopCloser(strings.NewReader(input)), nil
+			}})
+			config.Qualification = canaryprofile.Release0114
+			result, err := Run(t.Context(), config)
+			if !errors.Is(err, ErrCollection) || cleaned != 3 {
+				t.Fatalf("missing sample: %v, cleanup count %d", err, cleaned)
+			}
+			if _, err := result.QualificationCollection(); err == nil {
+				t.Fatal("released incomplete collection")
+			}
+		})
+	}
+}
+
+func TestQualificationSelectsOnlyTheRequestedEvidenceProfile(t *testing.T) {
+	for _, version := range []string{canaryprofile.Release0112, canaryprofile.Release0114, "latest", "0.1.13", "0.0.86"} {
+		config := validConfig(func(context.Context, CleanupRequest) error { return nil })
+		config.Qualification = version
+		result, err := Run(t.Context(), config)
+		profile, allowed := canaryprofile.Qualification(version)
+		if !allowed {
+			if !errors.Is(err, ErrInvalidConfiguration) {
+				t.Fatalf("accepted version %q", version)
+			}
+			continue
+		}
+		if err != nil || result.evidence.Profile.GatewayImage != profile.GatewayImage {
+			t.Fatalf("incorrect profile for %s: %v", version, err)
+		}
+		if _, err := result.QualificationCollection(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := json.Marshal(result); !errors.Is(err, ErrQualificationSerialization) {
+			t.Fatal("qualification escaped as historical evidence")
+		}
+	}
+}

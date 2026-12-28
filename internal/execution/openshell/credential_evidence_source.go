@@ -239,7 +239,7 @@ func (provider *Provider) NewCredentialEvidenceSources(
 	return provider.newCredentialEvidenceSources(ctx, config, credentialEvidenceOpenShellVersion)
 }
 
-// NewQualificationCredentialEvidenceSources selects the exact 0.1.12 CLI
+// NewQualificationCredentialEvidenceSources selects an archived CLI
 // boundary without broadening the historical evidence source constructor.
 func (provider *Provider) NewQualificationCredentialEvidenceSources(
 	ctx context.Context,
@@ -248,7 +248,18 @@ func (provider *Provider) NewQualificationCredentialEvidenceSources(
 	if config.Stream == nil {
 		config.Stream = ExecEvidenceStreamRunner{Environment: []string{}}
 	}
-	return provider.newCredentialEvidenceSources(ctx, config, canaryprofile.QualificationVersion)
+	if !provider.qualificationCLI() {
+		return nil, ErrCredentialEvidenceSource
+	}
+	return provider.newCredentialEvidenceSources(ctx, config, provider.expected)
+}
+
+func (provider *Provider) qualificationCLI() bool {
+	if provider == nil {
+		return false
+	}
+	_, ok := canaryprofile.Qualification(provider.expected)
+	return ok
 }
 
 func (provider *Provider) newCredentialEvidenceSources(
@@ -383,7 +394,7 @@ func (sources *CredentialEvidenceSources) open(
 		return nil, ErrCredentialEvidenceSource
 	}
 
-	qualification := state.provider.expected == canaryprofile.QualificationVersion
+	qualification := state.provider.qualificationCLI()
 	if qualification {
 		if _, err := state.provider.getWorkspaceSandbox(ctx, gateway.Endpoint, entry, true); err != nil {
 			state.finishOpen(true)
@@ -409,7 +420,7 @@ func (sources *CredentialEvidenceSources) open(
 
 func credentialEvidenceArgs(sandboxName, surface string, qualification bool) []string {
 	if qualification && surface == "sandbox-logs" {
-		// 0.1.12 publishes supervisor logs through the gateway's retained log
+		// The qualification releases publish supervisor logs through the gateway's retained log
 		// buffer. Request its full 2,000-entry window for the sandbox source.
 		return []string{"logs", sandboxName, "--source", "sandbox", "-n", "2000"}
 	}

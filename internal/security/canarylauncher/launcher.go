@@ -101,7 +101,8 @@ var (
 
 type Config struct {
 	supervisorCandidateImage string
-	qualification            bool
+	qualification            *canaryprofile.QualificationProfile
+	qualificationTools       string
 	RepositoryRoot           string
 	WorkspaceRoot            string
 	OpenShellBinary          string
@@ -112,7 +113,7 @@ type Config struct {
 // wraps the exact Codex session, and releases evidence only after every owned
 // resource and the run-scoped gateway volume have been removed.
 func Run(ctx context.Context, config Config) (canaryevidence.Result, error) {
-	if config.supervisorCandidateImage != "" || config.qualification {
+	if config.supervisorCandidateImage != "" || config.qualification != nil {
 		return canaryevidence.Result{}, ErrInvalidConfiguration
 	}
 	return run(ctx, config, "")
@@ -120,7 +121,7 @@ func Run(ctx context.Context, config Config) (canaryevidence.Result, error) {
 
 func run(ctx context.Context, config Config, diagnosticImage string) (canaryevidence.Result, error) {
 	if ctx == nil || (diagnosticImage != "" && !candidateImagePattern.MatchString(diagnosticImage)) ||
-		(config.qualification && (diagnosticImage != "" || config.supervisorCandidateImage != "")) ||
+		(config.qualification != nil && (diagnosticImage != "" || config.supervisorCandidateImage != "")) ||
 		(config.supervisorCandidateImage != "" && (diagnosticImage == "" || !candidateImagePattern.MatchString(config.supervisorCandidateImage))) {
 		return canaryevidence.Result{}, ErrInvalidConfiguration
 	}
@@ -132,17 +133,20 @@ func run(ctx context.Context, config Config, diagnosticImage string) (canaryevid
 		return canaryevidence.Result{}, err
 	}
 
+	var qualificationVersion string
 	identity := canaryprofile.Current()
 	version := canaryprofile.OpenShellVersion
 	policyFile, policySHA256 := resolved.policyFile, canaryprofile.PolicySHA256
-	if config.qualification {
-		identity = canaryprofile.Qualification()
-		version = canaryprofile.QualificationVersion
-		resolved.composeFile = filepath.Join(resolved.repositoryRoot, canaryprofile.QualificationComposePath)
-		resolved.gatewayConfig = filepath.Join(resolved.repositoryRoot, canaryprofile.QualificationGatewayPath)
-		policyFile = filepath.Join(resolved.repositoryRoot, canaryprofile.QualificationPolicyPath)
+	if config.qualification != nil {
+		profile := config.qualification
+		identity = profile.Identity
+		version = profile.Version
+		qualificationVersion = version
+		resolved.composeFile = filepath.Join(resolved.repositoryRoot, profile.Topology(), "docker-compose.yml")
+		resolved.gatewayConfig = filepath.Join(resolved.repositoryRoot, profile.Topology(), "gateway.toml")
+		policyFile = filepath.Join(resolved.repositoryRoot, profile.Archive(), "codex-compatibility/rosetta-runtime-policy.yaml")
 		policySHA256 = canaryprofile.QualificationPolicySHA
-		if err := verifyQualificationArchive(resolved.repositoryRoot); err != nil {
+		if err := verifyQualificationArchive(resolved.repositoryRoot, *profile); err != nil {
 			return canaryevidence.Result{}, err
 		}
 	}
@@ -184,7 +188,7 @@ func run(ctx context.Context, config Config, diagnosticImage string) (canaryevid
 		return canaryevidence.Result{}, ErrLaunch
 	}
 	var namespace string
-	if config.qualification {
+	if config.qualification != nil {
 		if bytes.Count(gatewayContent, []byte(canaryprofile.QualificationGatewayToken)) != 2 || !qualificationPortsAvailable() {
 			return canaryevidence.Result{}, launchError(ctx, FailureStageGateway)
 		}
@@ -218,6 +222,12 @@ func run(ctx context.Context, config Config, diagnosticImage string) (canaryevid
 		return canaryevidence.Result{}, ErrLaunch
 	}
 	state.topology = topology
+	if profile := config.qualification; profile != nil && profile.Tools != nil {
+		resolved.openShellBinary, err = topology.installQualificationTools(resolved.openShellBinary, config.qualificationTools, *profile.Tools)
+		if err != nil {
+			return canaryevidence.Result{}, err
+		}
+	}
 
 	policyWorkspace, err := openshell.OpenPolicyWorkspace(
 		filepath.Join(resolved.workspaceRoot, ".policy"),
@@ -259,7 +269,7 @@ func run(ctx context.Context, config Config, diagnosticImage string) (canaryevid
 	}
 	store := execution.NewMemoryStateStore()
 	cliEnvironment := openShellEnvironment()
-	if config.qualification {
+	if config.qualification != nil {
 		privateHome := filepath.Join(topology.StatePath(), "cli-home")
 		if err := os.Mkdir(privateHome, 0o700); err != nil {
 			return canaryevidence.Result{}, launchError(ctx, FailureStageConfiguration)
@@ -298,8 +308,8 @@ func run(ctx context.Context, config Config, diagnosticImage string) (canaryevid
 	}
 
 	var provisioner execution.CredentialEvidenceProviderProvisioner = provider
-	if config.qualification {
-		if err := importQualificationProvider(ctx, resolved, topology, runner); err != nil {
+	if config.qualification != nil {
+		if err := importQualificationProvider(ctx, resolved, topology, runner, *config.qualification); err != nil {
 			return canaryevidence.Result{}, launchError(ctx, FailureStageProviderProvision)
 		}
 		provisioner = qualificationProvisioner{provider: provider}
@@ -382,7 +392,7 @@ func run(ctx context.Context, config Config, diagnosticImage string) (canaryevid
 		return canaryevidence.Result{}, launchError(ctx, sandboxReadinessStage(err))
 	}
 	newEvidenceSources := provider.NewCredentialEvidenceSources
-	if config.qualification {
+	if config.qualification != nil {
 		newEvidenceSources = provider.NewQualificationCredentialEvidenceSources
 	}
 	openShellSources, err := newEvidenceSources(
@@ -434,7 +444,7 @@ func run(ctx context.Context, config Config, diagnosticImage string) (canaryevid
 	}
 	harness, err := canaryharness.New(canaryharness.Config{
 		DiagnosticImage: diagnosticImage,
-		Qualification:   config.qualification,
+		Qualification:   qualificationVersion,
 		RunID:           runID,
 		Provider:        provider,
 		Provisioned:     provisioned,

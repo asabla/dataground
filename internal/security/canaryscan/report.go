@@ -138,6 +138,11 @@ func scanReport(
 	return report, scanErr
 }
 
+// InspectedInput distinguishes an empty stream from a clean sample.
+func (report Report) InspectedInput() bool {
+	return report.inspectedBytes > 0
+}
+
 // HasMatches reports whether the scanner observed the committed canary.
 func (report Report) HasMatches() bool {
 	return report.matches > 0

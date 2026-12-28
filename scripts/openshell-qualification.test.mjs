@@ -2,16 +2,16 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-
+import { representativeEvidence, verifyEvidence } from "./check-openshell-credential-evidence.mjs";
 import {
   qualificationContract,
   verifyQualification,
   verifyReceipt,
   workflowIdentity,
-} from "./check-openshell-0112-qualification.mjs";
-import { representativeEvidence, verifyEvidence } from "./check-openshell-credential-evidence.mjs";
+} from "./openshell-qualification.mjs";
 
-const contract = await qualificationContract();
+const contract = await qualificationContract("0.1.12");
+const current = await qualificationContract("0.1.14");
 
 test("the retained qualification receipt matches the verified main-branch attempt", async () => {
   const bytes = await readFile(
@@ -37,7 +37,7 @@ test("the retained qualification receipt matches the verified main-branch attemp
   );
 });
 
-function fixture() {
+function fixture(selected = contract) {
   const collection = representativeEvidence();
   const { id, resources } = collection.run;
   resources.gateway = `dg-canary-gateway-${id}`;
@@ -45,8 +45,8 @@ function fixture() {
   for (const check of collection.checks) {
     check.resource.name = resources[check.resource.kind];
   }
-  collection.profile = { ...contract.profile };
-  return { ...contract.envelope, collection };
+  collection.profile = { ...selected.profile };
+  return { ...structuredClone(selected.envelope), collection };
 }
 
 test("0.1.12 qualification and historical v3 require distinct profiles", () => {
@@ -96,7 +96,7 @@ test("workflow receipt binds the dedicated path, exact revision and attempt", ()
     GITHUB_RUN_ATTEMPT: "2",
     GITHUB_EVENT_NAME: "push",
   };
-  const workflow = workflowIdentity(env);
+  const workflow = workflowIdentity(env, contract);
   const receipt = { qualification: fixture(), workflow };
   assert.deepEqual(verifyReceipt(receipt, contract, workflow), []);
   assert.notDeepEqual(verifyReceipt({ ...receipt, extra: true }, contract), []);
@@ -108,5 +108,40 @@ test("workflow receipt binds the dedicated path, exact revision and attempt", ()
     verifyReceipt({ ...receipt, workflow: { ...workflow, revision: "HEAD" } }, contract),
     [],
   );
-  assert.throws(() => workflowIdentity({ ...env, GITHUB_WORKFLOW_REF: "other.yml" }));
+  assert.throws(() => workflowIdentity({ ...env, GITHUB_WORKFLOW_REF: "other.yml" }, contract));
+});
+
+test("0.1.14 requires exact tools, seven nonempty scans and its own workflow", async () => {
+  const report = fixture(current);
+  assert.deepEqual(verifyQualification(report, current), []);
+  assert.notDeepEqual(verifyQualification(report, contract), []);
+  assert.notDeepEqual(verifyQualification(fixture(), current), []);
+  assert.notDeepEqual(verifyEvidence(report.collection), []);
+  await assert.rejects(qualificationContract("latest"));
+  for (const key of ["cliSHA256", "dockerDriverSHA256", "sandboxRuntimeSHA256"]) {
+    const changed = fixture(current);
+    changed.tools[key] = "0".repeat(64);
+    assert.notDeepEqual(verifyQualification(changed, current), []);
+  }
+  for (const check of report.collection.checks) {
+    const changed = fixture(current);
+    changed.collection.checks.find((item) => item.surface === check.surface).inspectedBytes = 0;
+    assert.notDeepEqual(verifyQualification(changed, current), []);
+  }
+  const workflow = {
+    repository: "asabla/dataground",
+    path: current.workflowPath,
+    revision: "c".repeat(40),
+    runID: "52",
+    attempt: "1",
+    event: "push",
+  };
+  assert.deepEqual(verifyReceipt({ qualification: report, workflow }, current, workflow), []);
+  assert.notDeepEqual(
+    verifyReceipt(
+      { qualification: report, workflow: { ...workflow, path: contract.workflowPath } },
+      current,
+    ),
+    [],
+  );
 });

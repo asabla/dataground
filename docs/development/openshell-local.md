@@ -101,7 +101,7 @@ Stop the local gateway with `pnpm openshell:local:down`. This removes the gatewa
 
 The OpenShell local release workflow also exercises the checked Rosetta policy on the stock `0.1.14` sandbox runtime. It uses a synthetic provider to check the workload identity, read and write access to `/dev/null`, denial for `/dev/zero`, and the absence of the synthetic provider values from a workload environment. The governed worker needs separate release-specific evidence covering the full credential surface, native runtime, and accepted workspace artifacts.
 
-The [0.1.14 candidate](../../deploy/openshell/credential-evidence/0.1.14-candidate.json) binds the [archived inputs](../../deploy/openshell/credential-evidence/0.1.14-inputs) used to verify this release's smoke receipt. Full synthetic credential qualification and governed acceptance remain outstanding for 0.1.14.
+The [0.1.14 candidate](../../deploy/openshell/credential-evidence/0.1.14-candidate.json) binds the [archived inputs](../../deploy/openshell/credential-evidence/0.1.14-inputs) used to verify this release's smoke receipt. The separate [0.1.14 synthetic qualification](openshell-0114-qualification.md) checks all seven credential surfaces. Independent acceptance and governed eligibility remain separate decisions.
 
 ## OpenShell 0.1.12 credential evidence candidate
 

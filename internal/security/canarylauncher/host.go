@@ -420,6 +420,10 @@ func resolveBinary(value string) (string, error) {
 }
 
 func readVerifiedFile(path string, expectedDigest string) ([]byte, error) {
+	return readVerifiedBytes(path, expectedDigest, maxTopologyFileBytes)
+}
+
+func readVerifiedBytes(path string, expectedDigest string, limit int64) ([]byte, error) {
 	if path == "" || !filepath.IsAbs(path) || len(expectedDigest) != 64 {
 		return nil, ErrInvalidConfiguration
 	}
@@ -428,7 +432,7 @@ func readVerifiedFile(path string, expectedDigest string) ([]byte, error) {
 		info.Mode()&os.ModeSymlink != 0 ||
 		!info.Mode().IsRegular() ||
 		info.Size() < 0 ||
-		info.Size() > maxTopologyFileBytes {
+		info.Size() > limit {
 		return nil, ErrTopologyDrift
 	}
 	file, err := os.Open(path)
@@ -436,8 +440,8 @@ func readVerifiedFile(path string, expectedDigest string) ([]byte, error) {
 		return nil, ErrTopologyDrift
 	}
 	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, maxTopologyFileBytes+1))
-	if err != nil || len(content) > maxTopologyFileBytes {
+	content, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(content)) > limit {
 		clear(content)
 		return nil, ErrTopologyDrift
 	}

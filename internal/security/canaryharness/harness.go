@@ -63,7 +63,7 @@ func NamesForRun(runID string) (ResourceNames, error) {
 // to compose identities from different runs or gateways.
 type Config struct {
 	DiagnosticImage string
-	Qualification   bool
+	Qualification   string
 	RunID           string
 	Provider        *openshell.Provider
 	Provisioned     *canaryprovider.Provisioned
