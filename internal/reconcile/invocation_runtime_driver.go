@@ -118,6 +118,9 @@ func (CodexInvocationRuntimeAdapterFactory) New(
 }
 
 type InvocationRuntimeDriverConfig struct {
+	// AuthorizeInference rechecks provider access for native work only.
+	// Recovery, cancellation and retention must remain possible after revocation.
+	AuthorizeInference  func(context.Context, persistence.InvocationRuntimeTarget) error
 	WorkspaceCompletion *InvocationWorkspaceCompletion
 	WorkspacePreparer   *InvocationWorkspacePreparer
 	LeaseDuration       time.Duration
@@ -133,6 +136,7 @@ type InvocationRuntimeDriverConfig struct {
 // effect to one native agent turn. It is deliberately opt-in and does not
 // change the default worker composition.
 type InvocationRuntimeDriver struct {
+	authorizeInference  func(context.Context, persistence.InvocationRuntimeTarget) error
 	workspaceCompletion *InvocationWorkspaceCompletion
 	workspacePreparer   *InvocationWorkspacePreparer
 	store               InvocationRuntimeStore
@@ -194,6 +198,7 @@ func NewInvocationRuntimeDriver(
 		}
 	}
 	return &InvocationRuntimeDriver{
+		authorizeInference:  config.AuthorizeInference,
 		workspaceCompletion: config.WorkspaceCompletion,
 		workspacePreparer:   config.WorkspacePreparer,
 		store:               store, authorizer: authorizer, requests: requests, executions: executions,
@@ -377,6 +382,12 @@ func (driver *InvocationRuntimeDriver) ApplyClaimed(
 	if driver.workspacePreparer != nil && !sourcePrepared {
 		return nil, persistence.ErrWorkspacePreparation
 	}
+	if err := driver.checkInference(runCtx, target); err != nil {
+		if errors.Is(err, execution.ErrProviderCredentialUseDenied) {
+			return nil, errors.Join(ErrEffectDenied, err)
+		}
+		return nil, err
+	}
 	if sourcePrepared {
 		// Preparation can be replayed, but a native turn cannot. Consume the turn
 		// reservation before starting any process in the materialized workspace.
@@ -516,6 +527,10 @@ func (driver *InvocationRuntimeDriver) runTurn(
 				interruptInvocationRuntimeTurn(runCtx, turn)
 				return nil, errors.Join(ErrAmbiguousEffect, err)
 			}
+			if err := driver.checkInference(runCtx, target); err != nil {
+				interruptInvocationRuntimeTurn(runCtx, turn)
+				return nil, errors.Join(ErrAmbiguousEffect, err)
+			}
 			renewed, err := driver.store.RenewLease(runCtx, claim, driver.leaseDuration)
 			if err != nil {
 				interruptInvocationRuntimeTurn(runCtx, turn)
@@ -602,6 +617,20 @@ func (driver *InvocationRuntimeDriver) publishInvocationArtifacts(
 		}
 	}
 	return claim, nil
+}
+
+func (driver *InvocationRuntimeDriver) checkInference(ctx context.Context, target persistence.InvocationRuntimeTarget) error {
+	if driver.authorizeInference == nil {
+		return nil
+	}
+	// A grant change can hold the scope lock. Bound the wait so a stalled
+	// decision cannot keep a native turn running indefinitely.
+	checkCtx, cancel := context.WithTimeout(ctx, driver.renewInterval)
+	defer cancel()
+	if err := driver.authorizeInference(checkCtx, target); err != nil {
+		return err
+	}
+	return checkCtx.Err()
 }
 
 func (driver *InvocationRuntimeDriver) ready(ctx context.Context) error {

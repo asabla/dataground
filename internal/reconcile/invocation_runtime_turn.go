@@ -74,6 +74,11 @@ func (driver *InvocationRuntimeDriver) runClaimedSession(
 			return nil, err
 		}
 	}
+	// A grant can lapse during session setup or reservation. Keep cleanup
+	// ownership and the existing no-replay rule for a reserved attempt.
+	if err := driver.checkInference(runCtx, prepared.target); err != nil {
+		return nil, errors.Join(ErrAmbiguousEffect, err)
+	}
 	turn, err := adapter.Start(runCtx, prepared.request)
 	if err != nil {
 		return nil, errors.Join(ErrAmbiguousEffect, err)
