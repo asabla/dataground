@@ -324,17 +324,8 @@ func (driver *InvocationRuntimeDriver) ApplyClaimed(
 	if err != nil {
 		return nil, err
 	}
-	if observation.IsolationDomainID != ref.IsolationDomainID ||
-		observation.ExecutionID != ref.ID ||
-		observation.State == "" {
-		return nil, errors.Join(ErrAmbiguousEffect, ErrInvocationRuntimeTargetMismatch)
-	}
-	switch observation.State {
-	case "ready":
-	case "terminated":
-		return nil, errors.Join(ErrEffectTerminal, ErrInvocationRuntimeExecutionTerminated)
-	default:
-		return nil, ErrInvocationRuntimeExecutionNotReady
+	if err := invocationExecutionReadiness(ref, observation); err != nil {
+		return nil, err
 	}
 	request, err := driver.requests.BuildInvocationRuntimeRequest(target)
 	if err != nil {
@@ -393,59 +384,9 @@ func (driver *InvocationRuntimeDriver) ApplyClaimed(
 			return nil, err
 		}
 	}
-	session, completeWorkspace, err := driver.startRuntimeSession(runCtx, claim, effect, target, ref, request)
-	if err != nil {
-		return nil, err
-	}
-	if driver.workspaceCompletion != nil {
-		defer func() {
-			if err := session.Close(); err != nil {
-				result = nil
-				runErr = errors.Join(runErr, ErrAmbiguousEffect, err)
-			}
-		}()
-		// Owner setup and intent persistence can outlive the prior claim check.
-		// Keep the original connection for cleanup if cancellation won that race.
-		claim, err = driver.store.RenewLease(runCtx, claim, driver.leaseDuration)
-		if err != nil {
-			return nil, errors.Join(ErrAmbiguousEffect, err)
-		}
-		if err := driver.authorizer.AuthorizeInvocationRuntime(runCtx, target, request); err != nil {
-			return nil, errors.Join(ErrAmbiguousEffect, err)
-		}
-		if err := driver.ready(runCtx); err != nil {
-			return nil, errors.Join(ErrAmbiguousEffect, err)
-		}
-	}
-	adapter, err := driver.adapters.New(session)
-	if err != nil {
-		_ = session.Close()
-		return nil, err
-	}
-	defer adapter.Close()
-	if !sourcePrepared {
-		if _, err := driver.store.BeginInvocationRuntimeAttempt(runCtx, claim, effect); err != nil {
-			return nil, err
-		}
-	}
-	turn, err := adapter.Start(runCtx, request)
-	if err != nil {
-		return nil, errors.Join(ErrAmbiguousEffect, err)
-	}
-	defer turn.Close()
-	return driver.runTurn(
-		runCtx,
-		claim,
-		effect,
-		turn,
-		output,
-		target,
-		ref,
-		request.Artifacts,
-		request.QuestionMode == dgruntime.QuestionInteractive,
-		request.QuestionTimeout,
-		completeWorkspace,
-	)
+	return driver.runClaimedSession(runCtx, claim, effect, invocationTurnRequest{
+		target: target, ref: ref, request: request, output: output, sourcePrepared: sourcePrepared,
+	})
 }
 
 func (driver *InvocationRuntimeDriver) runTurn(
@@ -567,89 +508,9 @@ func (driver *InvocationRuntimeDriver) runTurn(
 			if err := approvals.close(runCtx, claim, "runtime-ended"); err != nil {
 				return nil, errors.Join(ErrAmbiguousEffect, err)
 			}
-			// A native cancellation is not successful invocation completion.
-			// The normalized event independently rules out success even if an
-			// adapter incorrectly returns a nil wait result.
-			if waitErr == nil && interrupted {
-				waitErr = dgruntime.ErrTurnInterrupted
-			}
-			if waitErr != nil {
-				if errors.Is(waitErr, dgruntime.ErrTurnFailed) || errors.Is(waitErr, dgruntime.ErrTurnInterrupted) {
-					code := "RUNTIME_TURN_FAILED"
-					if errors.Is(waitErr, dgruntime.ErrTurnInterrupted) {
-						code = "RUNTIME_TURN_INTERRUPTED"
-					}
-					result := map[string]any{"code": code, "status": "failed"}
-					if _, err := driver.store.FailInvocationRuntimeAttempt(
-						runCtx,
-						claim,
-						effect,
-						result,
-					); err != nil {
-						return nil, errors.Join(ErrAmbiguousEffect, waitErr, err)
-					}
-					if completeWorkspace != nil {
-						if err := completeWorkspace(runCtx, claim); err != nil {
-							return nil, errors.Join(ErrAmbiguousEffect, err)
-						}
-					}
-					return nil, errors.Join(ErrEffectTerminal, waitErr)
-				}
-				return nil, errors.Join(ErrAmbiguousEffect, waitErr)
-			}
-			result, resultErr := output.Result()
-			if resultErr != nil {
-				if output.messageSequence > 0 {
-					err := driver.retainInvalidRuntimeOutput(runCtx, claim, effect, output.messageSequence)
-					if errors.Is(err, ErrEffectTerminal) && completeWorkspace != nil {
-						if finishErr := completeWorkspace(runCtx, claim); finishErr != nil {
-							return nil, errors.Join(ErrAmbiguousEffect, finishErr)
-						}
-					}
-					return nil, err
-				}
-				failure := map[string]any{"code": "RUNTIME_OUTPUT_INVALID", "status": "failed"}
-				if _, err := driver.store.FailInvocationRuntimeAttempt(
-					runCtx,
-					claim,
-					effect,
-					failure,
-				); err != nil {
-					return nil, errors.Join(ErrAmbiguousEffect, resultErr, err)
-				}
-				if completeWorkspace != nil {
-					if err := completeWorkspace(runCtx, claim); err != nil {
-						return nil, errors.Join(ErrAmbiguousEffect, err)
-					}
-				}
-				return nil, errors.Join(ErrEffectTerminal, resultErr)
-			}
-			renewedClaim, publishErr := driver.publishInvocationArtifacts(
-				runCtx,
-				claim,
-				effect,
-				target,
-				ref,
-				declarations,
-			)
-			if publishErr != nil {
-				return nil, errors.Join(ErrAmbiguousEffect, publishErr)
-			}
-			claim = renewedClaim
-			if err := driver.ready(runCtx); err != nil {
-				return nil, errors.Join(ErrAmbiguousEffect, err)
-			}
-			if _, err := driver.store.CompleteInvocationRuntimeAttempt(runCtx, claim, effect, result); err != nil {
-				return nil, errors.Join(ErrAmbiguousEffect, err)
-			}
-			if completeWorkspace != nil {
-				// Declared artifacts and the native outcome are retained before
-				// cleanup. Replacement workers finish workspace export only.
-				if err := completeWorkspace(runCtx, claim); err != nil {
-					return nil, errors.Join(ErrAmbiguousEffect, err)
-				}
-			}
-			return result, nil
+			return driver.completeRuntimeTurn(runCtx, &claim, effect, classifyRuntimeWait(waitErr, interrupted), runtimeTurnCompletion{
+				output: output, target: target, ref: ref, declarations: declarations, finishWorkspace: completeWorkspace,
+			})
 		case <-ticker.C:
 			if err := driver.ready(runCtx); err != nil {
 				interruptInvocationRuntimeTurn(runCtx, turn)
