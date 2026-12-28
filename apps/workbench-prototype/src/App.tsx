@@ -1,18 +1,16 @@
 import { type ReactNode, useEffect, useReducer, useRef, useState } from "react";
 import { columns, notebookCode, notes, sectionPaths, sections } from "./data";
 import { type Action, initialModel, parseRoute, reducer, type Scenario } from "./model";
-import {
-  Admin,
-  Agents,
-  Artifacts,
-  Catalog,
-  Home,
-  Jobs,
-  ResourceTable,
-  Runs,
-  SQL,
-  Workspace,
-} from "./pages";
+import { Admin } from "./pages/admin";
+import { Agents } from "./pages/agents";
+import { Artifacts } from "./pages/artifacts";
+import { Catalog } from "./pages/catalog";
+import { Home } from "./pages/home";
+import { Jobs } from "./pages/jobs";
+import { ResourceTable } from "./pages/resources";
+import { Runs } from "./pages/runs";
+import { SQL } from "./pages/sql";
+import { Workspace } from "./pages/workspace";
 import type { Inspector, PageProps } from "./types";
 import {
   Badge,
