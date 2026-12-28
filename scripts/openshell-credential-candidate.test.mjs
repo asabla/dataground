@@ -5,7 +5,9 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import {
   candidateForActiveSmoke,
+  candidatePath,
   checkCredentialCandidate,
+  qualificationRelease,
   readCredentialCandidate,
 } from "./openshell-credential-candidate.mjs";
 
@@ -148,3 +150,27 @@ test("the 0.0.86 evidence verifier cannot accept the candidate as evidence", () 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /required property/);
 });
+
+test("release selection never falls back or exposes mutable pins", () => {
+  for (const version of ["latest", "../0.1.14", "v0.1.14", null, ["0.1.14"]]) {
+    assert.throws(() => qualificationRelease(version), /unknown OpenShell/u);
+  }
+  const current = qualificationRelease("0.1.14");
+  assert.throws(() => {
+    current.requireAllSamples = false;
+  }, TypeError);
+  assert.throws(() => {
+    current.tools.cliSHA256 = "0".repeat(64);
+  }, TypeError);
+  assert.equal(qualificationRelease("0.1.12").tools, undefined);
+});
+
+for (const version of ["0.1.12", "0.1.14"]) {
+  test(`smoke and qualification reject byte drift in the ${version} candidate`, async (t) => {
+    const { repositoryRoot, clean } = await qualificationFixture(version);
+    t.after(clean);
+    await appendFile(resolve(repositoryRoot, candidatePath(version)), "\n");
+    await assert.rejects(readCredentialCandidate(version, repositoryRoot), /digest mismatch/u);
+    await assert.rejects(candidateForActiveSmoke(repositoryRoot), /digest mismatch/u);
+  });
+}

@@ -98,6 +98,13 @@ func TestQualificationProfilesMatchArchivedTopologies(t *testing.T) {
 		if !ok || profile.Version != version || (profile.Tools != nil) != (version == "0.1.14") {
 			t.Fatalf("incorrect profile for %s", version)
 		}
+		current := version == "0.1.14"
+		if !profile.AllowsWorkload("") || profile.AllowsWorkload("local") != current || profile.RequireAllSamples != current {
+			t.Fatalf("incorrect workload or sample requirements for %s", version)
+		}
+		if current && profile.LocalScanVersion != "dataground.dev.openshell-0114-local-scan/v1" {
+			t.Fatal("candidate scan lost its distinct schema")
+		}
 		if err := verifyQualificationArchive(root, profile); err != nil {
 			t.Fatal(err)
 		}

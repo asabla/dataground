@@ -15,13 +15,22 @@ type QualificationProfile struct {
 	ManifestSHA   string
 	RuntimeImage  string
 	ReportVersion string
-	Tools         *QualificationTools
+	// An empty local scan version permits only the stock workload.
+	LocalScanVersion  string
+	RequireAllSamples bool
+	Tools             *QualificationTools
 }
 
 type QualificationTools struct {
 	CLI            string `json:"cliSHA256"`
 	DockerDriver   string `json:"dockerDriverSHA256"`
 	SandboxRuntime string `json:"sandboxRuntimeSHA256"`
+}
+
+// A local image can only produce a diagnostic record for a release with a
+// separate scan schema. Stock qualification always uses the pinned workload.
+func (p QualificationProfile) AllowsWorkload(localImage string) bool {
+	return localImage == "" || p.LocalScanVersion != ""
 }
 
 func (p QualificationProfile) Manifest() string {
@@ -58,6 +67,8 @@ func Qualification(version string) (QualificationProfile, bool) {
 		profile.ComposeSHA256 = "35c0857bb4af3b1f144160919f4e4df8abf3065752b37d0c44ed60ff1e4f2f72"
 		profile.GatewayConfigSHA256 = "765231bf69a8b053d52b38ceb04a10512fafd4b73fbdd9ba0691562209f3586a"
 	case Release0114:
+		profile.LocalScanVersion = "dataground.dev.openshell-0114-local-scan/v1"
+		profile.RequireAllSamples = true
 		profile.ReportVersion = "dataground.dev.openshell-0114-synthetic-qualification/v1"
 		profile.ManifestSHA = "7ce65f9f9ea393c35bb08a6c3ca76d8f99dd2f6ed2cef068af74f09478401000"
 		profile.OpenShellCommit = "7cccb5afd881b06427c0aa0f053f8e429befd348"

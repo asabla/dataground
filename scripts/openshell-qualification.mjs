@@ -4,52 +4,23 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { verifyCollection } from "./check-openshell-credential-evidence.mjs";
-import { candidatePath, checkCredentialCandidate } from "./openshell-credential-candidate.mjs";
+import {
+  qualificationRelease,
+  readCredentialCandidate,
+} from "./openshell-credential-candidate.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const releases = new Map([
-  [
-    "0.1.12",
-    {
-      workflowPath: ".github/workflows/openshell-0112-qualification.yml",
-      candidateSHA256: "c2217b1aa2d68e527e0c541c65f84b1b89918e3d5a8fa5fdef3c3ac683527bb6",
-      schemaVersion: "dataground.dev.openshell-0112-synthetic-qualification/v2",
-    },
-  ],
-  [
-    "0.1.14",
-    {
-      workflowPath: ".github/workflows/openshell-0114-qualification.yml",
-      candidateSHA256: "7ce65f9f9ea393c35bb08a6c3ca76d8f99dd2f6ed2cef068af74f09478401000",
-      schemaVersion: "dataground.dev.openshell-0114-synthetic-qualification/v1",
-      tools: {
-        cliSHA256: "e8f0b6ad0b4fce6d484ef7b9e9e731d41c2618168ea4a24f9599eea6a32f9d73",
-        dockerDriverSHA256: "85e2cf8816ab508a3069326bab5f161d7686426e9908a05824485170d5304d86",
-        sandboxRuntimeSHA256: "a44a2b63388450e544ac3e9bb261fb4d4aec3250e6570d789a4fb5724dd10516",
-      },
-    },
-  ],
-]);
 const maxReportBytes = 64 * 1024;
 const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
 
 export async function qualificationContract(version) {
-  const release = releases.get(version);
-  if (!release) throw new Error("Unsupported qualification release.");
-  const { candidateSHA256, schemaVersion, workflowPath, tools } = release;
+  const { candidateSHA256, schemaVersion, workflowPath, tools } = qualificationRelease(version);
   const topology = `deploy/openshell/credential-evidence/${version}-qualification`;
-  const [input, compose, gateway] = await Promise.all([
-    readFile(resolve(root, candidatePath(version))),
+  const [candidate, compose, gateway] = await Promise.all([
+    readCredentialCandidate(version),
     readFile(resolve(root, topology, "docker-compose.yml")),
     readFile(resolve(root, topology, "gateway.toml")),
   ]);
-  if (sha256(input) !== candidateSHA256) {
-    throw new Error("OpenShell qualification candidate digest mismatch.");
-  }
-  const candidate = JSON.parse(input);
-  if ((await checkCredentialCandidate(candidate, version)).length !== 0) {
-    throw new Error("OpenShell qualification candidate inputs mismatch.");
-  }
   return {
     workflowPath,
     envelope: {
@@ -95,10 +66,12 @@ export function verifyQualification(report, contract) {
     return ["qualification requires nonempty sandbox logs"];
   }
   if (
-    contract.envelope.openShellVersion === "0.1.14" &&
+    qualificationRelease(contract.envelope.openShellVersion).requireAllSamples &&
     collection.checks.some((check) => check.inspectedBytes < 1)
   ) {
-    return ["0.1.14 qualification requires nonempty scans on all seven surfaces"];
+    return [
+      `${contract.envelope.openShellVersion} qualification requires nonempty scans on all seven surfaces`,
+    ];
   }
   const { id, resources } = collection.run;
   if (
