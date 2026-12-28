@@ -99,11 +99,27 @@ The OpenShell local release workflow also exercises the checked Rosetta policy o
 
 ## OpenShell 0.1.12 credential evidence candidate
 
-The [release-specific candidate](../../deploy/openshell/credential-evidence/0.1.12-candidate.json) fixes the upstream commit, all four image roles (including the separate sandbox runtime), Codex version, release package manifest, local topology inputs, provider profile and both policy fixtures by digest. `pnpm openshell:profile:check` checks those exact inputs, the complete qualification requirements and the blocked eligibility flags. Changing an input requires explicit review of the candidate rather than silently carrying older evidence forward.
+The [0.1.12 qualification candidate](../../deploy/openshell/credential-evidence/0.1.12-candidate.json)
+binds the upstream commit, all four image roles, Codex version and the
+[archived input bytes](../../deploy/openshell/credential-evidence/0.1.12-inputs).
+Git retains those exact inputs alongside their digests as the ordinary local profile advances.
+`pnpm openshell:profile:check` verifies the archive and blocked eligibility flags.
 
-The local release workflow publishes a separate `openshell-local-release-smoke-v1-attempt-<attempt>` metadata receipt after the existing synthetic smoke and cleanup succeed. The receipt binds the exact candidate, workflow, test script, checked-out commit, GitHub run ID and attempt. It contains no credentials or raw observations. The upload is conditional on successful execution and verification. It is a narrow smoke receipt, not the full credential non-exposure record. After merging, review an exact successful main-branch push attempt using `node scripts/openshell-local-release-review.mjs <run-id> <attempt>` from a clean checkout of that run’s commit. The reviewer uses authenticated GitHub CLI reads to independently check the workflow, repository, branch, attempt, completed job and three successful smoke/publication steps, downloads only the attempt-specific artifact, verifies its exact bytes and removes the temporary download. Pull-request receipts cannot qualify as reviewed main-branch smoke receipts.
+The local release workflow exercises the active development profile. It publishes
+an attempt-specific smoke receipt only when the active input bytes match a checked
+qualification candidate and the synthetic smoke and cleanup steps pass. The
+receipt binds the candidate, workflow, test script, source revision, GitHub run
+and attempt. GitHub retains the receipt for 30 days. Review a successful push to
+`main` with `node scripts/openshell-local-release-review.mjs <run-id> <attempt>`
+from a clean checkout of that revision. For later review, retain the exact
+receipt and the verified run URL, attempt, commit and receipt digest in the
+release's review record before the download expires.
 
-This is a baseline for qualification, not a live evidence record. The ordinary development topology and two-credential bridge are not the dedicated credential evidence topology. Acceptance still requires a dedicated run-owned topology, a release-specific verifier, complete synthetic-only live coverage, confirmed cleanup and reviewed evidence provenance. The candidate does not satisfy the existing certification manifest or admit a governed worker. The accepted 0.0.86 v3 record, its verifier and its runtime eligibility remain unchanged.
+Classify archived inputs as pending qualification and a reviewed receipt as
+loopback development smoke evidence. Acceptance requires a dedicated run-owned
+topology, a release-specific verifier, complete synthetic-only live coverage,
+confirmed cleanup and reviewed provenance. The accepted 0.0.86 v3 record
+continues to govern its existing eligibility.
 
 ## Adapter behavior and remaining gates
 

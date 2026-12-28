@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import {
   createReleaseReceipt,
   serializeReleaseReceipt,
   verifyReleaseReceipt,
 } from "./openshell-local-release-receipt.mjs";
+
+import { qualificationFixture } from "./openshell-qualification-test-fixture.mjs";
+
+let fixture;
+before(async () => {
+  fixture = await qualificationFixture();
+});
+after(async () => fixture?.clean());
 
 const run = {
   sourceRevision: "a".repeat(40),
@@ -15,16 +23,16 @@ const run = {
 const bytes = (receipt) => Buffer.from(serializeReleaseReceipt(receipt));
 
 test("synthetic receipt binds the exact checked input files and run without certification", async () => {
-  const receipt = await createReleaseReceipt(run);
+  const receipt = await createReleaseReceipt(run, fixture.repositoryRoot);
   assert.equal(receipt.release, "0.1.12");
   assert.equal(receipt.credentialEvidenceAccepted, false);
   assert.equal(receipt.governedWorkerEligible, false);
   assert.equal(receipt.productionCertifiable, false);
-  await verifyReleaseReceipt(bytes(receipt), run);
+  await verifyReleaseReceipt(bytes(receipt), run, fixture.repositoryRoot);
 });
 
 test("receipt rejects modified identities, coverage, inputs and certification claims", async () => {
-  const receipt = await createReleaseReceipt(run);
+  const receipt = await createReleaseReceipt(run, fixture.repositoryRoot);
   for (const changed of [
     { release: "0.0.86" },
     { candidateSHA256: "a".repeat(64) },
@@ -41,11 +49,17 @@ test("receipt rejects modified identities, coverage, inputs and certification cl
     { productionCertifiable: true },
     { extra: "unexpected" },
   ]) {
-    await assert.rejects(verifyReleaseReceipt(bytes({ ...receipt, ...changed }), run));
+    await assert.rejects(
+      verifyReleaseReceipt(bytes({ ...receipt, ...changed }), run, fixture.repositoryRoot),
+    );
   }
-  await assert.rejects(verifyReleaseReceipt(Buffer.from(JSON.stringify(receipt)), run));
-  await assert.rejects(verifyReleaseReceipt(Buffer.from("not JSON"), run));
-  await assert.rejects(verifyReleaseReceipt(bytes(receipt), { ...run, attempt: "2" }));
+  await assert.rejects(
+    verifyReleaseReceipt(Buffer.from(JSON.stringify(receipt)), run, fixture.repositoryRoot),
+  );
+  await assert.rejects(verifyReleaseReceipt(Buffer.from("not JSON"), run, fixture.repositoryRoot));
+  await assert.rejects(
+    verifyReleaseReceipt(bytes(receipt), { ...run, attempt: "2" }, fixture.repositoryRoot),
+  );
 });
 
 test("receipt requires a valid source revision, run identifier, attempt and event", async () => {
@@ -57,6 +71,6 @@ test("receipt requires a valid source revision, run identifier, attempt and even
     { attempt: "01" },
     { event: "workflow_dispatch" },
   ]) {
-    await assert.rejects(createReleaseReceipt({ ...run, ...changed }));
+    await assert.rejects(createReleaseReceipt({ ...run, ...changed }, fixture.repositoryRoot));
   }
 });

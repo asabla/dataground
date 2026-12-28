@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import {
+  candidateForActiveSmoke,
   checkCredentialCandidate,
   readCredentialCandidate,
 } from "./openshell-credential-candidate.mjs";
+
+import { qualificationFixture } from "./openshell-qualification-test-fixture.mjs";
 
 test("the 0.1.12 candidate binds the checked release inputs without granting eligibility", async () => {
   assert.deepEqual(await checkCredentialCandidate(await readCredentialCandidate()), []);
@@ -68,6 +72,39 @@ test("credential candidate rejects release drift, changed inputs, and acceptance
     mutate(candidate);
     assert.notDeepEqual(await checkCredentialCandidate(candidate), []);
   }
+});
+
+test("advancing local development leaves the archived candidate verifiable", async (t) => {
+  const { repositoryRoot, clean } = await qualificationFixture();
+  t.after(clean);
+  const candidate = await readCredentialCandidate(repositoryRoot);
+  assert.deepEqual(await candidateForActiveSmoke(repositoryRoot), candidate);
+
+  const active = resolve(repositoryRoot, "deploy/openshell/local/release.json");
+  const release = JSON.parse(await readFile(active, "utf8"));
+  release.version = "0.1.13";
+  await writeFile(active, JSON.stringify(release));
+  assert.deepEqual(await checkCredentialCandidate(candidate, repositoryRoot), []);
+  assert.equal(await candidateForActiveSmoke(repositoryRoot), undefined);
+
+  const archived = resolve(repositoryRoot, candidate.inputs.developmentCompose.path);
+  await appendFile(archived, "\n# fixture drift\n");
+  assert.match(
+    (await checkCredentialCandidate(candidate, repositoryRoot)).join(" "),
+    /checked inputs/u,
+  );
+  await rm(archived);
+  await assert.rejects(checkCredentialCandidate(candidate, repositoryRoot), { code: "ENOENT" });
+});
+
+test("smoke receipts require exact active bytes for the candidate release", async (t) => {
+  const { repositoryRoot, clean } = await qualificationFixture();
+  t.after(clean);
+  await appendFile(
+    resolve(repositoryRoot, "deploy/openshell/local/gateway.toml"),
+    "\n# fixture drift\n",
+  );
+  await assert.rejects(candidateForActiveSmoke(repositoryRoot), /developmentGatewayConfig/u);
 });
 
 test("credential candidate rejects malformed top-level values", async () => {
