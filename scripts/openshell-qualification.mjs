@@ -1,52 +1,12 @@
-import { createHash } from "node:crypto";
-import { open, readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { open, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 
 import { verifyCollection } from "./check-openshell-credential-evidence.mjs";
-import {
-  qualificationRelease,
-  readCredentialCandidate,
-} from "./openshell-credential-candidate.mjs";
+import { qualificationContract, qualificationRelease } from "./openshell-credential-candidate.mjs";
 
-const root = resolve(import.meta.dirname, "..");
+export { qualificationContract };
+
 const maxReportBytes = 64 * 1024;
-const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
-
-export async function qualificationContract(version) {
-  const { candidateSHA256, schemaVersion, workflowPath, tools } = qualificationRelease(version);
-  const topology = `deploy/openshell/credential-evidence/${version}-qualification`;
-  const [candidate, compose, gateway] = await Promise.all([
-    readCredentialCandidate(version),
-    readFile(resolve(root, topology, "docker-compose.yml")),
-    readFile(resolve(root, topology, "gateway.toml")),
-  ]);
-  return {
-    workflowPath,
-    envelope: {
-      schemaVersion,
-      ...(tools && { tools: { ...tools } }),
-      openShellVersion: candidate.openShellVersion,
-      credentialSource: "synthetic-only",
-      candidateSHA256,
-      sandboxRuntimeImage: candidate.images.sandboxRuntime,
-      policySHA256: candidate.inputs.strictPolicy.sha256,
-      gatewayCleanup: "removed",
-    },
-    profile: {
-      openshellCommit: candidate.openShellCommit,
-      gatewayImage: candidate.images.gateway,
-      supervisorImage: candidate.images.supervisor,
-      sandboxImage: candidate.images.workload,
-      providerProfileSourceSHA256: candidate.inputs.developmentProviderProfile.sha256,
-      runtimeVersion: candidate.runtime.version,
-      gatewayEndpoint: "http://127.0.0.1:8080",
-      driver: "docker",
-      composeSHA256: sha256(compose),
-      gatewayConfigSHA256: sha256(gateway),
-    },
-  };
-}
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);

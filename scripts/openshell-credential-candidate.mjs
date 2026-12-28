@@ -175,3 +175,38 @@ export async function candidateForActiveSmoke(repositoryRoot = root) {
   }
   return candidate;
 }
+
+export async function qualificationContract(version) {
+  const { candidateSHA256, schemaVersion, workflowPath, tools } = qualificationRelease(version);
+  const topology = `deploy/openshell/credential-evidence/${version}-qualification`;
+  const [candidate, compose, gateway] = await Promise.all([
+    readCredentialCandidate(version),
+    readFile(resolve(root, topology, "docker-compose.yml")),
+    readFile(resolve(root, topology, "gateway.toml")),
+  ]);
+  return {
+    workflowPath,
+    envelope: {
+      schemaVersion,
+      ...(tools && { tools: { ...tools } }),
+      openShellVersion: candidate.openShellVersion,
+      credentialSource: "synthetic-only",
+      candidateSHA256,
+      sandboxRuntimeImage: candidate.images.sandboxRuntime,
+      policySHA256: candidate.inputs.strictPolicy.sha256,
+      gatewayCleanup: "removed",
+    },
+    profile: {
+      openshellCommit: candidate.openShellCommit,
+      gatewayImage: candidate.images.gateway,
+      supervisorImage: candidate.images.supervisor,
+      sandboxImage: candidate.images.workload,
+      providerProfileSourceSHA256: candidate.inputs.developmentProviderProfile.sha256,
+      runtimeVersion: candidate.runtime.version,
+      gatewayEndpoint: "http://127.0.0.1:8080",
+      driver: "docker",
+      composeSHA256: digest(compose),
+      gatewayConfigSHA256: digest(gateway),
+    },
+  };
+}
