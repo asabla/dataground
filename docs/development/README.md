@@ -79,6 +79,8 @@ Run `pnpm python:check` for the Python checks alone. uv installs the locked deve
 
 The root lint gate runs the complete non-writing Biome check, including import and export organization, in addition to Go vet. The shared TypeScript configuration rejects unused local declarations and parameters in both workbenches and the design-system packages. Explicit generated-file and immutable evidence exclusions remain in effect.
 
+[Code intent and readability](code-intent.md) maps the research guide to DataGround review criteria, behavioral evidence, and the gaps the pinned tools can check.
+
 CI runs the pinned Staticcheck version across all Go packages, including tests and commands. Deliberate negative contract tests and established diagnostic wording use line-scoped, justified lint directives rather than weakening the gate.
 
 Install the exact [ShellCheck release](https://github.com/koalaman/shellcheck/releases/tag/v0.12.0) declared in `scripts/shellcheck-release.json` on your PATH. `pnpm shell:check` verifies the version and checks every tracked standalone shell script; `pnpm verify` includes this gate. CI downloads the Linux x86-64 artifact and verifies its pinned SHA-256 before use.
