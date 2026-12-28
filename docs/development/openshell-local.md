@@ -121,6 +121,8 @@ topology, a release-specific verifier, complete synthetic-only live coverage,
 confirmed cleanup and reviewed provenance. The accepted 0.0.86 v3 record
 continues to govern its existing eligibility.
 
+See the [0.1.12 qualification gates](openshell-qualification.md) for the current smoke evidence, exact acceptance prerequisites, and cutover checks.
+
 ## Adapter behavior and remaining gates
 
 The development adapter registers gateways, selects only active gateways with required capabilities, reserves deterministic placements, creates deterministic sandboxes, observes ambiguous creation and termination before repetition, starts Codex app-server through non-TTY stdio, retrieves logs, exports files, terminates sandboxes, and lists managed orphans. It invokes the OpenShell binary directly with an argument vector rather than through a shell. Gateway endpoints and native sandbox names remain in protected provider state; returned resources and runtime sessions cannot serialize them.
