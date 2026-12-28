@@ -525,6 +525,7 @@ export async function listServiceRevisions(
   isolationDomainId: string,
   serviceId: string,
   cursor?: string,
+  signal?: AbortSignal,
 ): Promise<ServiceRevisionListResult> {
   if (
     !patterns.isolationDomainId.test(isolationDomainId) ||
@@ -542,6 +543,7 @@ export async function listServiceRevisions(
   }
   try {
     const { data, error, response } = await client.GET(createPath, {
+      ...(signal === undefined ? {} : { signal }),
       params: {
         path: { isolationDomainId, serviceId },
         query: { ...(cursor === undefined ? undefined : { cursor }), limit: 50 },
@@ -595,6 +597,7 @@ export type ServiceRevisionReadResult =
 export async function readServiceRevision(
   client: DataGroundClient,
   scope: ServiceRevisionReadScope,
+  signal?: AbortSignal,
 ): Promise<ServiceRevisionReadResult> {
   if (
     !patterns.isolationDomainId.test(scope.isolationDomainId) ||
@@ -614,6 +617,7 @@ export async function readServiceRevision(
     const { data, error, response } = await client.GET(
       "/v1/isolation-domains/{isolationDomainId}/service-revisions/{revisionId}",
       {
+        ...(signal === undefined ? {} : { signal }),
         params: {
           path: { isolationDomainId: scope.isolationDomainId, revisionId: scope.revisionId },
         },

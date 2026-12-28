@@ -327,6 +327,7 @@ export async function readServiceAlias(
   client: DataGroundClient,
   scope: ServiceAliasReadScope,
   name: string,
+  signal?: AbortSignal,
 ): Promise<ServiceAliasReadResult> {
   if (
     !patterns.isolationDomainId.test(scope.isolationDomainId) ||
@@ -344,6 +345,7 @@ export async function readServiceAlias(
   }
   try {
     const { data, error, response } = await client.GET(assignPath, {
+      ...(signal === undefined ? {} : { signal }),
       params: {
         path: {
           alias: name,

@@ -1,9 +1,8 @@
 import { Button } from "@dataground/ui";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useReducer, useRef, useState } from "react";
 import {
   isServiceAliasRoutedToRevision,
   readServiceAlias,
-  type ServiceAliasFailure,
   type ServiceAliasResource,
 } from "../aliases";
 import { ServiceAliasWithdrawWorkflow } from "../aliases/ServiceAliasWithdrawWorkflow";
@@ -16,8 +15,6 @@ import {
   readServiceRevision,
   resumeServiceRevision,
   ServiceRevisionDraftWorkflow,
-  type ServiceRevisionFailure,
-  type ServiceRevisionHistoryResource,
   ServiceRevisionHistoryWorkflow,
   type ServiceRevisionResource,
 } from "../revisions";
@@ -27,6 +24,12 @@ import type { ServiceTab, WorkbenchView } from "./navigation";
 
 import { RetainedServiceCommands } from "./RetainedServiceCommands";
 import { ServiceWorkbenchView } from "./ServiceWorkbenchView";
+import {
+  createServiceWorkflowState,
+  reduceServiceWorkflow,
+  type ServiceSelectionResult,
+  type ServiceSelectionTarget,
+} from "./serviceWorkflowState";
 
 type WorkflowStageIndex = 0 | 1 | 2 | 3 | 4;
 
@@ -51,29 +54,19 @@ function stageIndex(
   return 0;
 }
 
-function historyFromDraft(revision: ServiceRevisionResource): ServiceRevisionHistoryResource {
-  return {
-    ...revision,
-    metadata: { ...revision.metadata },
-    requiredCapabilities: [...revision.requiredCapabilities],
-  };
+type ServiceReadOwner = { current: AbortController | undefined };
+
+function cancelServiceRead(owner: ServiceReadOwner) {
+  const request = owner.current;
+  owner.current = undefined;
+  request?.abort();
 }
 
-function mergeRevisionHistory(
-  current: ServiceRevisionHistoryResource[],
-  incoming: ServiceRevisionHistoryResource[],
-) {
-  const byID = new Map(current.map((revision) => [revision.metadata.id, revision]));
-  for (const revision of incoming) {
-    const previous = byID.get(revision.metadata.id);
-    if (!previous || revision.metadata.version >= previous.metadata.version)
-      byID.set(revision.metadata.id, revision);
-  }
-  return [...byID.values()].sort(
-    (left, right) =>
-      right.revisionNumber - left.revisionNumber ||
-      right.metadata.id.localeCompare(left.metadata.id),
-  );
+function beginServiceRead(owner: ServiceReadOwner) {
+  cancelServiceRead(owner);
+  const controller = new AbortController();
+  owner.current = controller;
+  return controller.signal;
 }
 
 interface ServiceWorkflowSessionProps {
@@ -119,30 +112,32 @@ export function ServiceWorkflowSession({
   const headingPrefix = useId();
   const revisionHistoryTitle = `${headingPrefix}-revisions`;
   const [initialResource] = useState(initialService);
-  const [draftFormGeneration, setDraftFormGeneration] = useState(0);
-  const [draftCompleted, setDraftCompleted] = useState(false);
-  const [observedAlias, setObservedAlias] = useState<ServiceAliasResource>();
-  const [openedAlias, setOpenedAlias] = useState<ServiceAliasResource>();
-  const [openedPublishedRevision, setOpenedPublishedRevision] =
-    useState<PublishedServiceRevisionResource>();
-  const [openedRevision, setOpenedRevision] = useState<ServiceRevisionResource>();
-  const [withdrawalAlias, setWithdrawalAlias] = useState<ServiceAliasResource>();
-  const [retirementRevision, setRetirementRevision] = useState<ServiceRevisionHistoryResource>();
-  const [openedService, setOpenedService] = useState<AgentServiceResource | undefined>(
+  const [state, dispatch] = useReducer(
+    reduceServiceWorkflow,
     initialService,
+    createServiceWorkflowState,
   );
-  const [revisionHistory, setRevisionHistory] = useState<ServiceRevisionHistoryResource[]>([]);
-  const [aliasReadError, setAliasReadError] = useState<ServiceAliasFailure>();
-  const [aliasReadLoading, setAliasReadLoading] = useState(false);
-  const [aliasReadTarget, setAliasReadTarget] = useState<{
-    name: string;
-    required: boolean;
-    revisionId?: string | undefined;
-  }>({ name: "stable", required: false });
-  const [revisionListError, setRevisionListError] = useState<ServiceRevisionFailure>();
-  const [revisionListLoading, setRevisionListLoading] = useState(false);
-  const [revisionListLoadingMore, setRevisionListLoadingMore] = useState(false);
-  const [revisionListNextCursor, setRevisionListNextCursor] = useState<string>();
+  const {
+    openedService,
+    openedAlias,
+    openedRevision,
+    openedPublishedRevision,
+    observedAlias,
+    revisionHistory,
+    revisionListNextCursor,
+    draftFormGeneration,
+    selectionRead,
+    revisionListRead,
+    decision,
+  } = state;
+  const retirementRevision = decision.kind === "retire" ? decision.revision : undefined;
+  const withdrawalAlias = decision.kind === "withdraw" ? decision.alias : undefined;
+  const aliasReadTarget = selectionRead.target;
+  const aliasReadLoading = selectionRead.kind === "loading";
+  const aliasReadError = selectionRead.kind === "failed" ? selectionRead.error : undefined;
+  const revisionListLoading = revisionListRead.kind === "loading";
+  const revisionListLoadingMore = revisionListRead.kind === "loading-more";
+  const revisionListError = revisionListRead.kind === "failed" ? revisionListRead.error : undefined;
   const pageContent = useRef<HTMLDivElement>(null);
   const wasActive = useRef(false);
   useEffect(() => {
@@ -161,57 +156,61 @@ export function ServiceWorkflowSession({
     }
     previousTab.current = tab;
   }, [active, tab]);
-  const aliasReadGeneration = useRef(0);
-  const revisionListGeneration = useRef(0);
-  // List discovery may seed an untouched session, but never override a chosen
-  // revision, route or unfinished draft when its response arrives later.
+  const selectionOwner = useRef<AbortController | undefined>(undefined);
+  const historyOwner = useRef<AbortController | undefined>(undefined);
+  // Only an untouched session can take its initial selection from discovery.
   const selectionGeneration = useRef(0);
   const linkedRevision = useRef(revisionLocation?.revisionId);
   if (active) linkedRevision.current = revisionLocation?.revisionId;
 
+  const startSelection = useCallback((target: ServiceSelectionTarget) => {
+    selectionGeneration.current++;
+    const request = beginServiceRead(selectionOwner);
+    dispatch({ type: "selection-started", request, target });
+    return request;
+  }, []);
+
+  const finishSelection = useCallback((request: AbortSignal, outcome: ServiceSelectionResult) => {
+    if (selectionOwner.current?.signal !== request) return;
+    selectionOwner.current = undefined;
+    dispatch({ type: "selection-finished", request, outcome });
+  }, []);
+
   const loadObservedAlias = useCallback(
     async (service: AgentServiceResource, name = "stable", required = false) => {
-      selectionGeneration.current++;
-      const generation = ++aliasReadGeneration.current;
-      setAliasReadTarget({ name, required });
-      setAliasReadLoading(true);
-      setAliasReadError(undefined);
-      setObservedAlias(undefined);
-      setOpenedAlias(undefined);
-      const result = await readServiceAlias(
-        client,
-        {
-          isolationDomainId: service.metadata.isolationDomainId,
-          serviceId: service.metadata.id,
-        },
-        name,
-      );
-      if (generation !== aliasReadGeneration.current) return;
+      const request = startSelection({ kind: "route", name, required });
+      const scope = {
+        isolationDomainId: service.metadata.isolationDomainId,
+        serviceId: service.metadata.id,
+      };
+      const result = await readServiceAlias(client, scope, name, request);
+      if (request.aborted) return;
       if (!result.ok) {
-        setAliasReadLoading(false);
-        setAliasReadError(result.error);
+        finishSelection(request, { kind: "unavailable", error: result.error });
         return;
       }
       if (!result.alias) {
-        setAliasReadLoading(false);
-        if (required)
-          setAliasReadError({
-            code: "WORKBENCH_ROUTE_NOT_FOUND",
-            message:
-              "This route is no longer active. Refresh service routes to choose another route.",
-            retryable: false,
-          });
+        finishSelection(request, {
+          kind: "unavailable",
+          error: required
+            ? {
+                code: "WORKBENCH_ROUTE_NOT_FOUND",
+                message:
+                  "This route is no longer active. Refresh service routes to choose another route.",
+                retryable: false,
+              }
+            : undefined,
+        });
         return;
       }
-      const exact = await readServiceRevision(client, {
-        isolationDomainId: service.metadata.isolationDomainId,
-        serviceId: service.metadata.id,
-        revisionId: result.alias.revisionId,
-      });
-      if (generation !== aliasReadGeneration.current) return;
-      setAliasReadLoading(false);
+      const exact = await readServiceRevision(
+        client,
+        { ...scope, revisionId: result.alias.revisionId },
+        request,
+      );
+      if (request.aborted) return;
       if (!exact.ok) {
-        setAliasReadError(exact.error);
+        finishSelection(request, { kind: "unavailable", error: exact.error });
         return;
       }
       const selection = resumeServiceRevision(exact.revision);
@@ -219,89 +218,88 @@ export function ServiceWorkflowSession({
         !selection.publishedRevision ||
         !isServiceAliasRoutedToRevision(result.alias, selection.publishedRevision)
       ) {
-        setAliasReadError({
-          code: "WORKBENCH_ROUTE_REVISION_UNAVAILABLE",
-          message:
-            "The route does not resolve to a published revision. Refresh service routes before continuing.",
-          retryable: false,
+        finishSelection(request, {
+          kind: "unavailable",
+          error: {
+            code: "WORKBENCH_ROUTE_REVISION_UNAVAILABLE",
+            message:
+              "The route does not resolve to a published revision. Refresh service routes before continuing.",
+            retryable: false,
+          },
         });
         return;
       }
-      setOpenedRevision(selection.revision);
-      setOpenedPublishedRevision(selection.publishedRevision);
-      setRevisionHistory((current) => mergeRevisionHistory(current, [exact.revision]));
-      setObservedAlias(result.alias);
-      setOpenedAlias(result.alias);
+      finishSelection(request, {
+        kind: "selected",
+        openedRevision: selection.revision,
+        openedPublishedRevision: selection.publishedRevision,
+        historyEntry: exact.revision,
+        observedAlias: result.alias,
+        openedAlias: result.alias,
+      });
     },
-    [client],
+    [client, startSelection, finishSelection],
   );
 
   const openServiceRevision = useCallback(
     async (service: AgentServiceResource, revisionId: string) => {
-      selectionGeneration.current++;
-      const generation = ++aliasReadGeneration.current;
-      setAliasReadTarget({ name: "stable", required: false, revisionId });
-      setAliasReadLoading(true);
-      setAliasReadError(undefined);
-      setObservedAlias(undefined);
-      setOpenedAlias(undefined);
-      setOpenedPublishedRevision(undefined);
-      setOpenedRevision(undefined);
-      const exact = await readServiceRevision(client, {
+      const request = startSelection({ kind: "revision", revisionId });
+      const scope = {
         isolationDomainId: service.metadata.isolationDomainId,
         serviceId: service.metadata.id,
-        revisionId,
-      });
-      if (generation !== aliasReadGeneration.current) return;
+      };
+      const exact = await readServiceRevision(client, { ...scope, revisionId }, request);
+      if (request.aborted) return;
       if (!exact.ok) {
-        setAliasReadLoading(false);
-        setAliasReadError(exact.error);
+        finishSelection(request, { kind: "unavailable", error: exact.error });
         return;
       }
       const selection = resumeServiceRevision(exact.revision);
       if (!selection.revision) {
-        setAliasReadLoading(false);
-        setAliasReadError({
-          code: "WORKBENCH_REVISION_RETIRED",
-          message:
-            "This revision has retired. Create a new revision to change the service definition.",
-          retryable: false,
+        finishSelection(request, {
+          kind: "unavailable",
+          historyEntry: exact.revision,
+          error: {
+            code: "WORKBENCH_REVISION_RETIRED",
+            message:
+              "This revision has retired. Create a new revision to change the service definition.",
+            retryable: false,
+          },
         });
-        setRevisionHistory((current) => mergeRevisionHistory(current, [exact.revision]));
         return;
       }
-      // Revision management keeps the chosen publication as the routing target.
-      // The current alias is only an observed version precondition for assignment.
+      // The selected publication is the routing target. The current alias
+      // supplies only the assignment version precondition.
+      let observedAlias: ServiceAliasResource | undefined;
       if (selection.publishedRevision) {
-        const route = await readServiceAlias(
-          client,
-          { isolationDomainId: service.metadata.isolationDomainId, serviceId: service.metadata.id },
-          "stable",
-        );
-        if (generation !== aliasReadGeneration.current) return;
+        const route = await readServiceAlias(client, scope, "stable", request);
+        if (request.aborted) return;
         if (!route.ok) {
-          setAliasReadLoading(false);
-          setAliasReadError(route.error);
+          finishSelection(request, { kind: "unavailable", error: route.error });
           return;
         }
-        setObservedAlias(route.alias);
+        observedAlias = route.alias;
       }
-      setAliasReadLoading(false);
-      setOpenedRevision(selection.revision);
-      setOpenedPublishedRevision(selection.publishedRevision);
-      setRevisionHistory((current) => mergeRevisionHistory(current, [exact.revision]));
+      finishSelection(request, {
+        kind: "selected",
+        openedRevision: selection.revision,
+        openedPublishedRevision: selection.publishedRevision,
+        historyEntry: exact.revision,
+        observedAlias,
+        openedAlias: undefined,
+      });
     },
-    [client],
+    [client, startSelection, finishSelection],
   );
 
   useEffect(() => {
     if (!openedService || !active || !revisionLocation?.revisionId) return;
     void openServiceRevision(openedService, revisionLocation.revisionId);
-    const generation = aliasReadGeneration.current;
+    const request = selectionOwner.current?.signal;
     return () => {
-      if (aliasReadGeneration.current === generation) {
-        aliasReadGeneration.current++;
-        setAliasReadLoading(false);
+      if (request && selectionOwner.current?.signal === request) {
+        cancelServiceRead(selectionOwner);
+        dispatch({ type: "selection-cancelled", request });
       }
     };
   }, [active, openedService, openServiceRevision, revisionLocation?.revisionId]);
@@ -315,51 +313,29 @@ export function ServiceWorkflowSession({
 
   const loadRevisionPage = useCallback(
     async (service: AgentServiceResource, cursor?: string) => {
-      const selection = selectionGeneration.current;
-      const generation = ++revisionListGeneration.current;
-      if (cursor === undefined) {
-        setRevisionListLoading(true);
-        setRevisionHistory([]);
-        setRevisionListNextCursor(undefined);
-      } else {
-        setRevisionListLoadingMore(true);
-      }
-      setRevisionListError(undefined);
+      const request = beginServiceRead(historyOwner);
+      dispatch({ type: "history-started", request, cursor });
       const result = await listServiceRevisions(
         client,
         isolationDomainId,
         service.metadata.id,
         cursor,
+        request,
       );
-      if (generation !== revisionListGeneration.current) return;
-      setRevisionListLoading(false);
-      setRevisionListLoadingMore(false);
-      if (!result.ok) {
-        setRevisionListError(result.error);
-        return;
-      }
-      setRevisionListNextCursor(result.page.nextCursor);
-      setRevisionHistory((current) => mergeRevisionHistory(current, result.page.items));
-      if (
-        cursor === undefined &&
-        selection === selectionGeneration.current &&
-        selection === 0 &&
-        !linkedRevision.current
-      ) {
-        const newest = result.page.items[0];
-        const selection = newest === undefined ? {} : resumeServiceRevision(newest);
-        setOpenedPublishedRevision(selection.publishedRevision);
-        setOpenedRevision(selection.revision);
-        void loadObservedAlias(service);
-      }
+      if (request.aborted) return;
+      historyOwner.current = undefined;
+      const seedSelection =
+        cursor === undefined && selectionGeneration.current === 0 && !linkedRevision.current;
+      dispatch({ type: "history-finished", request, result, seedSelection });
+      if (result.ok && seedSelection) void loadObservedAlias(service);
     },
     [client, isolationDomainId, loadObservedAlias],
   );
 
   useEffect(
     () => () => {
-      aliasReadGeneration.current++;
-      revisionListGeneration.current++;
+      cancelServiceRead(selectionOwner);
+      cancelServiceRead(historyOwner);
     },
     [],
   );
@@ -389,21 +365,10 @@ export function ServiceWorkflowSession({
       onNavigate("workflow");
       return;
     }
-    aliasReadGeneration.current++;
-    revisionListGeneration.current++;
+    cancelServiceRead(selectionOwner);
+    cancelServiceRead(historyOwner);
     selectionGeneration.current = 0;
-    setObservedAlias(undefined);
-    setOpenedAlias(undefined);
-    setOpenedPublishedRevision(undefined);
-    setOpenedRevision(undefined);
-    setOpenedService(service);
-    setRetirementRevision(undefined);
-    setWithdrawalAlias(undefined);
-    setRevisionHistory([]);
-    setAliasReadError(undefined);
-    setAliasReadLoading(false);
-    setRevisionListError(undefined);
-    setRevisionListNextCursor(undefined);
+    dispatch({ type: "service-opened", service });
     onNavigate("workflow");
     void loadRevisionPage(service);
     // Closing a lifecycle decision explicitly reconciles the current context.
@@ -419,32 +384,16 @@ export function ServiceWorkflowSession({
   const startServiceRevision = () => {
     selectionGeneration.current++;
     onRevisionNavigate(undefined, "build");
-    if (draftCompleted) {
-      setDraftFormGeneration((current) => current + 1);
-      setDraftCompleted(false);
-    }
-    aliasReadGeneration.current++;
-    setAliasReadLoading(false);
-    setAliasReadError(undefined);
-    setObservedAlias(undefined);
-    setOpenedAlias(undefined);
-    setOpenedPublishedRevision(undefined);
-    setOpenedRevision(undefined);
-    setRetirementRevision(undefined);
-    setWithdrawalAlias(undefined);
+    cancelServiceRead(selectionOwner);
+    dispatch({ type: "draft-started" });
   };
 
   const openDraftRevision = (revision: ServiceRevisionResource) => {
     selectionGeneration.current++;
     onRevisionNavigate(revision.metadata.id, "build");
-    aliasReadGeneration.current++;
-    setAliasReadLoading(false);
-    setAliasReadError(undefined);
-    revisionListGeneration.current++;
-    setOpenedAlias(undefined);
-    setOpenedPublishedRevision(undefined);
-    setOpenedRevision(revision);
-    setRevisionHistory((current) => mergeRevisionHistory(current, [historyFromDraft(revision)]));
+    cancelServiceRead(selectionOwner);
+    cancelServiceRead(historyOwner);
+    dispatch({ type: "draft-opened", revision });
   };
 
   const assignPublishedRevision = (revision: PublishedServiceRevisionResource) => {
@@ -453,8 +402,7 @@ export function ServiceWorkflowSession({
 
   const composeAliasInvocation = (alias: ServiceAliasResource) => {
     selectTab("runs");
-    setObservedAlias(alias);
-    setOpenedAlias(alias);
+    dispatch({ type: "route-for-invocation", alias });
   };
 
   const historyPanel = (
@@ -488,10 +436,8 @@ export function ServiceWorkflowSession({
             retirementRevision || withdrawalAlias
               ? undefined
               : (revision) => {
-                  aliasReadGeneration.current++;
-                  setAliasReadLoading(false);
-                  setAliasReadError(undefined);
-                  setRetirementRevision(revision);
+                  cancelServiceRead(selectionOwner);
+                  dispatch({ type: "retirement-opened", revision });
                   selectTab("versions");
                 }
           }
@@ -514,10 +460,8 @@ export function ServiceWorkflowSession({
           scope={{ isolationDomainId, serviceId: openedService.metadata.id }}
           canWithdraw
           onWithdraw={(alias) => {
-            aliasReadGeneration.current++;
-            setAliasReadLoading(false);
-            setAliasReadError(undefined);
-            setWithdrawalAlias(alias);
+            cancelServiceRead(selectionOwner);
+            dispatch({ type: "withdrawal-opened", alias });
             selectTab("deployments");
           }}
           onSelect={
@@ -549,11 +493,8 @@ export function ServiceWorkflowSession({
             selectTab("deployments");
           }}
           onWithdrawn={() => {
-            aliasReadGeneration.current++;
-            setAliasReadLoading(false);
-            setAliasReadError(undefined);
-            setObservedAlias(undefined);
-            setOpenedAlias(undefined);
+            cancelServiceRead(selectionOwner);
+            dispatch({ type: "route-withdrawn" });
           }}
         />
       ) : null}
@@ -576,9 +517,7 @@ export function ServiceWorkflowSession({
               openService(openedService, true);
               selectTab("versions");
             }}
-            onRetired={(revision) =>
-              setRevisionHistory((current) => mergeRevisionHistory(current, [revision]))
-            }
+            onRetired={(revision) => dispatch({ type: "revision-retired", revision })}
           />
         )}
     </>
@@ -591,12 +530,12 @@ export function ServiceWorkflowSession({
             ◇
           </span>
           <h2>
-            {aliasReadTarget.revisionId
+            {aliasReadTarget.kind === "revision"
               ? "Loading service revision"
               : `Loading ${aliasReadTarget.name} route`}
           </h2>
           <p>
-            {aliasReadTarget.revisionId
+            {aliasReadTarget.kind === "revision"
               ? "Reading the selected revision and its current route preconditions."
               : "Reading the exact alias state before routing or invoking this service."}
           </p>
@@ -607,7 +546,7 @@ export function ServiceWorkflowSession({
           <p>{aliasReadError.message}</p>
           <Button
             onPress={() =>
-              aliasReadTarget.revisionId
+              aliasReadTarget.kind === "revision"
                 ? void openServiceRevision(openedService, aliasReadTarget.revisionId)
                 : void loadObservedAlias(
                     openedService,
@@ -617,7 +556,7 @@ export function ServiceWorkflowSession({
             }
             variant="quiet"
           >
-            {aliasReadTarget.revisionId ? "Retry revision read" : "Retry route discovery"}
+            {aliasReadTarget.kind === "revision" ? "Retry revision read" : "Retry route discovery"}
           </Button>
         </section>
       )}
@@ -626,7 +565,8 @@ export function ServiceWorkflowSession({
   const commandsAvailable = !(
     (active &&
       revisionLocation?.revisionId &&
-      revisionLocation.revisionId !== aliasReadTarget.revisionId) ||
+      (aliasReadTarget.kind !== "revision" ||
+        revisionLocation.revisionId !== aliasReadTarget.revisionId)) ||
     (openedService && revisionHistory.length === 0 && (revisionListLoading || revisionListError)) ||
     retirementRevision ||
     withdrawalAlias ||
@@ -668,10 +608,8 @@ export function ServiceWorkflowSession({
             revision.serviceId !== openedService.metadata.id
           )
             return;
-          revisionListGeneration.current++;
-          setRevisionListLoading(false);
-          setRevisionListLoadingMore(false);
-          setRevisionHistory((current) => mergeRevisionHistory(current, [revision]));
+          cancelServiceRead(historyOwner);
+          dispatch({ type: "revision-published", revision });
         }}
         onInvocationCreated={(reference) => {
           if (reference.isolationDomainId === isolationDomainId)
@@ -724,7 +662,7 @@ export function ServiceWorkflowSession({
               client={client}
               isolationDomainId={isolationDomainId}
               serviceId={openedService.metadata.id}
-              onRevisionCreated={() => setDraftCompleted(true)}
+              onRevisionCreated={() => dispatch({ type: "draft-completed" })}
               onOpenRevision={openDraftRevision}
             />
           }
