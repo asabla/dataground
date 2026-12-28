@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { representativeEvidence } from "./check-openshell-credential-evidence.mjs";
 import { fixture, imageRepository, scope } from "./codex-candidate-fixture.mjs";
 import { canonicalJSON, prepareAcceptance, verifyAcceptance } from "./local-runtime-acceptance.mjs";
-import { candidateReport, checkPublication } from "./openshell-0114-collect.mjs";
+import { candidateReport, checkPublication, diagnosticReport } from "./openshell-0114-collect.mjs";
 import { qualificationContract } from "./openshell-qualification.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -1798,4 +1798,29 @@ test("collector resolves the exact signed configuration before publishing a cano
   f.f.image.Id = imageId;
   f.f.jobs.jobs[0].steps[0].conclusion = "skipped";
   assert.throws(verify, /steps/);
+});
+
+test("collector releases only a complete v9 diagnostic for the scanned publication and model", () => {
+  const f = releaseInputs();
+  const collect = () =>
+    diagnosticReport(
+      f.diagnostic,
+      f.artifacts.credentialScan,
+      f.statement.publication,
+      f.statement.localImageId,
+      f.statement.model,
+      f.expected.now,
+    );
+  assert.deepEqual(collect(), f.artifacts.diagnostic);
+  f.expected.now += 86400000;
+  assert.throws(collect, /fresh/);
+  f.expected.now -= 86400000;
+  f.diagnostic.run.model = "other";
+  assert.throws(collect, /model/);
+  f.diagnostic.run.model = f.statement.model;
+  f.diagnostic.credentialScanSHA256 = hash("different");
+  assert.throws(collect, /diagnostic/);
+  f.diagnostic.credentialScanSHA256 = f.statement.credentialScanSHA256;
+  f.diagnostic.gatewayCleanup = "unknown";
+  assert.throws(collect, /diagnostic/);
 });

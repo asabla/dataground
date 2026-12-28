@@ -34,7 +34,10 @@ type LocalDiagnosticConfig struct {
 	PolicyProfile            string
 }
 
-type LocalDiagnosticResult struct{ result Result }
+type LocalDiagnosticResult struct {
+	result  Result
+	release *releaseBinding
+}
 
 // LaunchLocalDiagnostic exercises the same live cases and cleanup gates with
 // local provenance and an explicit model. It returns no certifiable evidence.
@@ -114,7 +117,7 @@ func (result LocalDiagnosticResult) MarshalJSON() ([]byte, error) {
 		supervisorCandidate = &diagnosticSupervisorCandidate{Profile: "openshell-supervisor-candidate/v1", SourceCommit: openShellCommit, PatchSHA256: openshell.SupervisorCandidatePatchSHA256}
 	}
 	if value.workspaceSourceRequired {
-		if supervisorCandidate == nil || !validWorkspaceDiagnostic(value.workspaceSource, value.record.Run.ID) {
+		if (supervisorCandidate == nil && result.release == nil) || !validWorkspaceDiagnostic(value.workspaceSource, value.record.Run.ID) {
 			return nil, ErrRunIncomplete
 		}
 		finished, _ := time.Parse(time.RFC3339Nano, value.workspaceSource.FinishedAt)
@@ -167,7 +170,7 @@ func (result LocalDiagnosticResult) MarshalJSON() ([]byte, error) {
 	}
 
 	// Use a closed local shape rather than serializing and editing CI evidence.
-	return json.Marshal(localDiagnosticRecord{
+	record := localDiagnosticRecord{
 		Questions:           value.questions,
 		WorkspaceSource:     value.workspaceSource,
 		WorkspaceExport:     value.workspaceExport,
@@ -177,10 +180,19 @@ func (result LocalDiagnosticResult) MarshalJSON() ([]byte, error) {
 			StartedAt: value.record.Run.StartedAt, FinishedAt: value.record.Run.FinishedAt,
 			Origin: "local", SourceCommit: value.record.Run.Provenance.SourceCommit, Model: value.diagnosticModel},
 		Checks: value.record.Checks, Cleanup: value.record.Cleanup, Result: value.record.Result,
-	})
+	}
+	if result.release != nil {
+		if err := result.release.bind(&record); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(record)
 }
 
 type localDiagnosticRecord struct {
+	ProfileSHA256            string                         `json:"profileSHA256,omitempty"`
+	CredentialScanSHA256     string                         `json:"credentialScanSHA256,omitempty"`
+	GatewayCleanup           string                         `json:"gatewayCleanup,omitempty"`
 	Questions                *diagnosticQuestions           `json:"questions,omitempty"`
 	WorkspaceExport          *diagnosticWorkspaceExport     `json:"workspaceExport,omitempty"`
 	WorkspaceSource          *diagnosticWorkspaceSource     `json:"workspaceSource,omitempty"`

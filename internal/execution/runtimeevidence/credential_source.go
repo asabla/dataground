@@ -29,7 +29,8 @@ var runtimeCredentialSourceNames = [...]string{
 }
 
 type CredentialSourceConfig struct {
-	Directory string
+	release0114 bool
+	Directory   string
 }
 
 type RuntimeProviderSourceConfig struct {
@@ -52,7 +53,8 @@ type runtimeCredentialSourceState struct {
 	parentInfo       os.FileInfo
 	directory        *os.File
 	directoryInfo    os.FileInfo
-	files            [len(runtimeCredentialSourceNames)]*ownedCredentialFile
+	files            []*ownedCredentialFile
+	release0114      bool
 	read             runtimeCredentialRead
 	started          bool
 	loading          bool
@@ -95,7 +97,7 @@ func newRuntimeCredentialSource(
 		filepath.Dir(path) == string(filepath.Separator) {
 		return nil, ErrCredentialSourceConfiguration
 	}
-	state, err := openRuntimeCredentialSource(path, read)
+	state, err := openRuntimeCredentialSource(path, read, config.release0114)
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +107,7 @@ func newRuntimeCredentialSource(
 func openRuntimeCredentialSource(
 	path string,
 	read runtimeCredentialRead,
+	release0114 bool,
 ) (*runtimeCredentialSourceState, error) {
 	parentPath := filepath.Dir(path)
 	parentInfo, err := os.Lstat(parentPath)
@@ -138,7 +141,12 @@ func openRuntimeCredentialSource(
 		return nil, ErrCredentialSourceConfiguration
 	}
 
+	names := runtimeCredentialSourceNames[:]
+	if release0114 {
+		names = []string{"access_token", "account_id"}
+	}
 	state := &runtimeCredentialSourceState{
+		release0114: release0114, files: make([]*ownedCredentialFile, len(names)),
 		path:          path,
 		parentPath:    parentPath,
 		parent:        parent,
@@ -152,10 +160,10 @@ func openRuntimeCredentialSource(
 		return nil, ErrCredentialSourceConfiguration
 	}
 	entries, err := os.ReadDir(path)
-	if err != nil || !exactRuntimeCredentialEntries(entries) {
+	if err != nil || !exactRuntimeCredentialEntries(entries, names) {
 		return fail()
 	}
-	for index, name := range runtimeCredentialSourceNames {
+	for index, name := range names {
 		owned, err := openRuntimeCredentialFile(path, name)
 		if err != nil {
 			return fail()
@@ -218,6 +226,7 @@ func NewRuntimeProviderFromCredentialSource(
 	}
 	defer clearRuntimeProviderCredentials(&credentials)
 	provider, err := NewRuntimeProvider(RuntimeProviderConfig{
+		release0114: config.Source.state.release0114,
 		RunID:       config.RunID,
 		Credentials: credentials,
 		Provider:    config.Provider,
@@ -267,7 +276,9 @@ func (source *RuntimeCredentialSource) load(
 		}
 	}
 	credentials := execution.RuntimeConformanceCredentials{}
-	if readErr == nil {
+	if readErr == nil && state.release0114 {
+		credentials = execution.RuntimeConformanceCredentials{AccessToken: values[0], AccountID: values[1]}
+	} else if readErr == nil {
 		credentials = execution.RuntimeConformanceCredentials{
 			AccessToken:  values[0],
 			RefreshToken: values[1],
@@ -505,12 +516,12 @@ func (state *runtimeCredentialSourceState) closeHandles() {
 	}
 }
 
-func exactRuntimeCredentialEntries(entries []os.DirEntry) bool {
-	if len(entries) != len(runtimeCredentialSourceNames) {
+func exactRuntimeCredentialEntries(entries []os.DirEntry, names []string) bool {
+	if len(entries) != len(names) {
 		return false
 	}
-	expected := make(map[string]struct{}, len(runtimeCredentialSourceNames))
-	for _, name := range runtimeCredentialSourceNames {
+	expected := make(map[string]struct{}, len(names))
+	for _, name := range names {
 		expected[name] = struct{}{}
 	}
 	for _, entry := range entries {

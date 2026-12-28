@@ -174,14 +174,21 @@ func (host *composeHost) Start(ctx context.Context) (string, error) {
 	if !containerIDPattern.MatchString(containerID) {
 		return "", ErrLaunch
 	}
+	if err := host.checkContainer(ctx, containerID); err != nil {
+		return "", err
+	}
+	return containerID, nil
+}
+
+func (host *composeHost) checkContainer(ctx context.Context, containerID string) error {
 	inspection, err := host.runner.Run(ctx, host.environment, host.binary, "inspect", "--format", strings.Join([]string{
 		"{{.Id}}", "{{.Config.Image}}", "{{.HostConfig.NetworkMode}}", "{{.State.Running}}", "{{.State.Paused}}", "{{json .Config.Cmd}}",
 	}, "\n"), containerID)
 	defer clear(inspection)
 	if err != nil || !validGatewayCommandInspection(inspection, containerID, host.gatewayImage) {
-		return "", ErrLaunch
+		return ErrLaunch
 	}
-	return containerID, nil
+	return nil
 }
 
 // The image's default command overrides the TOML listener address. Evidence

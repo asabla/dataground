@@ -28,6 +28,7 @@ var (
 )
 
 type LauncherConfig struct {
+	release0114              bool
 	questions                bool
 	workspaceExport          bool
 	workspaceSource          bool
@@ -200,7 +201,7 @@ func launch(
 
 	phase = "credential-source"
 	source, err := dependencies.openSource(CredentialSourceConfig{
-		Directory: config.CredentialDirectory,
+		Directory: config.CredentialDirectory, release0114: config.release0114,
 	})
 	if err != nil || source == nil {
 		return Result{}, ErrLauncherConfiguration
@@ -325,7 +326,10 @@ func defaultLauncherDependencies() launcherDependencies {
 }
 
 func validLauncherConfig(config LauncherConfig) bool {
-	return (!config.questions || config.workspaceExport) && (!config.workspaceExport || config.workspaceSource) && (!config.workspaceSource || config.supervisorCandidateImage != "") && validSupervisorSelection(config.supervisorCandidateImage, config.policyProfile, config.candidateImage, config.diagnosticModel) && config.candidateGatewaySHA256 == "" && config.RepositoryRoot != "" &&
+	if config.release0114 && (!config.workspaceExport || config.questions || config.supervisorCandidateImage != "" || config.policyProfile != RosettaRuntimePolicyProfile || config.candidateImage == "") {
+		return false
+	}
+	return (!config.questions || config.workspaceExport) && (!config.workspaceExport || config.workspaceSource) && (!config.workspaceSource || config.supervisorCandidateImage != "" || config.release0114) && validSupervisorSelection(config.supervisorCandidateImage, config.policyProfile, config.candidateImage, config.diagnosticModel) && config.candidateGatewaySHA256 == "" && config.RepositoryRoot != "" &&
 		config.WorkspaceRoot != "" &&
 		config.CredentialDirectory != "" &&
 		validRunProvenance(config.Provenance, config.diagnosticModel)
@@ -380,6 +384,10 @@ func newRuntimeLauncherPorts(
 	runID string,
 	workspace launcherWorkspace,
 ) (launcherPorts, error) {
+	return runtimeLauncherPortsForVersion(binary, runID, workspace, runtimeLauncherOpenShellVersion)
+}
+
+func runtimeLauncherPortsForVersion(binary, runID string, workspace launcherWorkspace, version string) (launcherPorts, error) {
 	owned, ok := workspace.(*runtimeLauncherWorkspace)
 	if !ok || owned == nil || !runIDPattern.MatchString(runID) {
 		return nil, ErrLauncherConfiguration
@@ -399,7 +407,7 @@ func newRuntimeLauncherPorts(
 	store := execution.NewMemoryStateStore()
 	provider := openshell.New(openshell.Config{
 		Binary:           resolved,
-		ExpectedVersion:  runtimeLauncherOpenShellVersion,
+		ExpectedVersion:  version,
 		PolicyWorkspace:  owned.policy,
 		ExportWorkspace:  owned.export,
 		StateStore:       store,

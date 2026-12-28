@@ -115,7 +115,7 @@ The [v5 verifier](../../deploy/openshell/local-0114-runtime-acceptance.schema.js
 covers one Linux amd64 configuration with the stock OpenShell supervisor and
 the published Codex workspace-export candidate. It has only been exercised with
 synthetic inputs, ephemeral test keys and simulated registry and GitHub responses.
-The scanner can collect evidence for a verified publication. The v9 diagnostic still needs a producer. The
+The scanner and diagnostic collector both require a verified publication. The
 [retained synthetic receipts](openshell-0114-qualification.md#signing-decision)
 cannot authorize this profile. The governed worker continues to reject v5.
 
@@ -189,6 +189,36 @@ write or failed cleanup and check the disposable host for residue before reuse.
 The amd64 native compatibility job runs the same scanner on the unmodified
 local candidate. Its local image ID and test output cannot supply a published
 image receipt.
+
+### Collect a v9 diagnostic
+
+The default command above only scans. For an explicitly authorized local
+model run, start with a fresh evidence directory containing the same four
+publication files. Add all three options to the scan command in one invocation.
+
+```sh
+--local-diagnostic --model "$MODEL" --credential-directory "$PRIVATE_BUNDLE"
+```
+
+This mode can incur model charges. It is disabled in CI. The bundle must be
+a separate, fresh, absolute mode-0700 directory containing only owner-only
+regular files named `access_token` and `account_id`. The bridge uses these
+values in the isolated provider creation process. Keep refresh and ID tokens
+out of this bundle. The older four-file conformance path is unchanged.
+
+The launcher verifies the signed candidate and completes a fresh synthetic
+scan before adopting the bundle. It consumes the two files before provisioning
+a temporary provider on a second gateway. It then runs workspace preparation,
+the twelve runtime checks and owned change export. After confirmed teardown
+the collector rechecks the publication and exact scan bytes, validates the v9
+record and creates `diagnostic.json` without overwriting existing evidence.
+Review both files independently before preparing a v5 statement.
+
+Failure can leave a completed scan alone. A failure before bundle adoption
+leaves the bundle with the operator. Check the private directories and Docker
+resources before retrying with fresh inputs. The CI setup test uses synthetic
+files and deliberately stops before the model harness. It cannot emit a v9
+diagnostic or demonstrate model compatibility.
 
 ## Live acceptance verifier test
 
