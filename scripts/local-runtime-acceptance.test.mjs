@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { representativeEvidence } from "./check-openshell-credential-evidence.mjs";
 import { fixture, imageRepository, scope } from "./codex-candidate-fixture.mjs";
 import { canonicalJSON, prepareAcceptance, verifyAcceptance } from "./local-runtime-acceptance.mjs";
+import { qualificationContract } from "./openshell-qualification.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const profile = readFileSync(
@@ -100,7 +102,7 @@ function inputs() {
   };
   const envelopeFor = (value = statement, key = privateKey) =>
     canonicalJSON({
-      contract: `dataground.local-runtime-acceptance-envelope/v${value.contract.endsWith("/v4") ? 4 : value.contract.endsWith("/v3") ? 3 : value.contract.endsWith("/v2") ? 2 : 1}`,
+      contract: `dataground.local-runtime-acceptance-envelope/${value.contract.split("/").at(-1)}`,
       statement: value,
       signature: {
         keyId: trust.keyId,
@@ -108,7 +110,7 @@ function inputs() {
           null,
           Buffer.concat([
             Buffer.from(
-              `DataGround local candidate runtime acceptance v${value.contract.endsWith("/v4") ? 4 : value.contract.endsWith("/v3") ? 3 : value.contract.endsWith("/v2") ? 2 : 1}\n`,
+              `DataGround local candidate runtime acceptance ${value.contract.split("/").at(-1)}\n`,
             ),
             canonicalJSON(value),
           ]),
@@ -818,7 +820,11 @@ test("independently selected signing trust must cover the exact scope and validi
 
 function bindWorkspaceImage(f) {
   const config = Buffer.from(
-    JSON.stringify({ architecture: "arm64", os: "linux", config: f.f.image.Config }),
+    JSON.stringify({
+      architecture: f.statement.publication.architecture,
+      os: "linux",
+      config: f.f.image.Config,
+    }),
   );
   const manifest = Buffer.from(
     JSON.stringify({
@@ -1378,5 +1384,379 @@ test("owned acceptance retains scope, revocation, expiry and both publication ga
           : verifyAcceptance(envelope, f.trustBytes, f.artifacts, f.expected, run),
       /expired/,
     );
+  }
+});
+
+const qualification = await qualificationContract("0.1.14");
+const releaseBytes = readFileSync(
+  new URL("../deploy/openshell/runtime-0114-profile.json", import.meta.url),
+);
+const release = JSON.parse(releaseBytes);
+const gatewayTemplate = readFileSync(
+  new URL(
+    "../deploy/openshell/credential-evidence/0.1.14-qualification/gateway.toml",
+    import.meta.url,
+  ),
+  "utf8",
+);
+
+function bindReleaseEvidence(f) {
+  f.artifacts.credentialScan = canonicalJSON(f.scan);
+  const digest = hash(f.artifacts.credentialScan);
+  f.statement.credentialScanSHA256 = digest;
+  f.trust.credentialScanSHA256 = digest;
+  f.diagnostic.credentialScanSHA256 = digest;
+  f.trustBytes = canonicalJSON(f.trust);
+  f.expected.trustProfileSHA256 = hash(f.trustBytes);
+  f.statement.trustProfileSHA256 = hash(f.trustBytes);
+  f.artifacts.diagnostic = canonicalJSON(f.diagnostic);
+  f.statement.diagnosticSHA256 = hash(f.artifacts.diagnostic);
+}
+
+function releaseInputs() {
+  const f = ownedInputs();
+  const { statement, diagnostic, trust, artifacts } = f;
+  delete statement.supervisor;
+  delete diagnostic.supervisorCandidate;
+  delete artifacts.supervisorManifest;
+  delete artifacts.supervisorImageConfig;
+  delete artifacts.supervisorBundle;
+  f.expected.openShellVersion = "0.1.14";
+  const revision = statement.publication.sourceCommit;
+  f.expected.sourceRevision = revision;
+  diagnostic.run.sourceCommit = revision;
+  diagnostic.run.resources.gateway = `dg-canary-gateway-${diagnostic.run.id}`;
+  statement.publication.architecture = "amd64";
+  f.f.image.Architecture = "amd64";
+  f.f.jobs.jobs[0].steps = [
+    "Verify native commands and owned workspace export on OpenShell 0.1.14",
+    "Package the exact tested image",
+    "Upload the tested image archive",
+  ].map((name) => ({ name, status: "completed", conclusion: "success" }));
+  f.f.jobs.jobs[1].steps = [
+    "Download the exact successful build artifact",
+    "Verify and load the tested image",
+    "Publish the exact candidate digest",
+    "Attest the published candidate provenance",
+  ].map((name) => ({ name, status: "completed", conclusion: "success" }));
+  Object.assign(statement, {
+    contract: "dataground.local-runtime-acceptance-statement/v5",
+    sourceRevision: revision,
+    profile: release.profile,
+    profileSHA256: hash(releaseBytes),
+  });
+  Object.assign(trust, {
+    contract: "dataground.local-runtime-acceptance-trust/v5",
+    profile: release.profile,
+    profileSHA256: hash(releaseBytes),
+  });
+  Object.assign(diagnostic, {
+    schemaVersion: "dataground.dev.openshell-runtime-diagnostic/v9",
+    profileSHA256: hash(releaseBytes),
+    gatewayCleanup: "removed",
+    profile: {
+      ...release.topology,
+      renderedGatewaySHA256: hash(gatewayTemplate.replaceAll("__RUN_ID__", diagnostic.run.id)),
+      runtimePolicySHA256: release.runtimePolicySHA256,
+      runtimeSchemaCanonicalSHA256: release.runtimeSchemaCanonicalSHA256,
+    },
+  });
+  bindWorkspaceImage(f);
+  const collection = representativeEvidence();
+  const { id, resources } = collection.run;
+  resources.gateway = `dg-canary-gateway-${id}`;
+  resources.runtime = `dg-canary-runtime-${id}`;
+  collection.run.startedAt = "2026-09-06T10:11:00.000Z";
+  collection.run.finishedAt = "2026-09-06T10:12:00.000Z";
+  for (const check of collection.checks) {
+    check.resource.name = resources[check.resource.kind];
+    check.inspectedBytes = 128;
+    check.startedAt = "2026-09-06T10:11:10.000Z";
+    check.finishedAt = "2026-09-06T10:11:11.000Z";
+  }
+  collection.profile = {
+    ...release.topology,
+    sandboxImage: `${imageRepository}@${statement.publication.digest}`,
+  };
+  f.scan = {
+    ...structuredClone(qualification.envelope),
+    schemaVersion: "dataground.dev.openshell-0114-candidate-scan/v1",
+    profileSHA256: hash(releaseBytes),
+    sourceRevision: revision,
+    collection,
+  };
+  bindReleaseEvidence(f);
+  const run = f.run;
+  const supervisor = release.topology.supervisorImage;
+  f.pulled = {
+    Id: release.supervisorConfig,
+    RepoDigests: [supervisor],
+    Os: "linux",
+    Architecture: "amd64",
+  };
+  f.run = (command, args, options) => {
+    if (command === "docker" && args.includes(supervisor)) {
+      f.calls.push([command, args, options]);
+      if (args[0] === "pull") return "";
+      return JSON.stringify([f.pulled]);
+    }
+    return run(command, args, options);
+  };
+  return f;
+}
+
+function prepareRelease(f) {
+  return prepareAcceptance(
+    canonicalJSON(f.statement),
+    f.trustBytes,
+    f.artifacts,
+    f.expected,
+    f.run,
+  );
+}
+
+test("0.1.14 preparation checks both pulls and v5 offline verification remains standalone", () => {
+  const f = releaseInputs();
+  const message = prepareRelease(f);
+  assert.equal(
+    message.toString(),
+    `DataGround local candidate runtime acceptance v5\n${canonicalJSON(f.statement)}`,
+  );
+  assert.deepEqual(
+    f.calls
+      .filter(([cmd, args]) => cmd === "docker" && args[0] === "pull")
+      .map(([, args]) => args.slice(-2)),
+    [
+      ["linux/amd64", f.scan.collection.profile.sandboxImage],
+      ["linux/amd64", release.topology.supervisorImage],
+    ],
+  );
+  f.calls.length = 0;
+  const result = verifyWorkspaceFixture(f);
+  assert.equal(result.openShellVersion, "0.1.14");
+  assert.equal(result.profileSHA256, hash(releaseBytes));
+  assert.equal(result.supervisorImage, release.topology.supervisorImage);
+  assert.equal(result.credentialScanSHA256, hash(f.artifacts.credentialScan));
+  assert.equal(result.gatewayConfigSHA256, f.diagnostic.profile.renderedGatewaySHA256);
+  assert.equal(result.image, f.scan.collection.profile.sandboxImage);
+  assert.equal(result.certificationEligible, false);
+  assert.equal(result.governedWorkerEligible, false);
+  assert.equal(result.deploymentScope, "loopback-development-only");
+  assert.deepEqual(
+    f.calls.map(([cmd, args]) => [cmd, args[0]]),
+    [
+      ["gh", "--version"],
+      ["gh", "attestation"],
+    ],
+  );
+});
+
+test("the legacy selector and 0.1.14 trust, signature and release domains are disjoint", () => {
+  const legacy = ownedInputs();
+  legacy.expected.openShellVersion = "0.1.14";
+  assert.throws(() => verifyWorkspaceFixture(legacy), /selector/);
+  const f = releaseInputs();
+  delete f.expected.openShellVersion;
+  assert.throws(() => prepareRelease(f), /selector/);
+  assert.throws(() => verifyWorkspaceFixture(f), /selector/);
+  assert.equal(f.calls.length, 0);
+  f.expected.openShellVersion = "0.1.14";
+  const envelope = JSON.parse(f.envelopeFor());
+  envelope.signature.value = sign(
+    null,
+    Buffer.concat([
+      Buffer.from("DataGround local candidate runtime acceptance v4\n"),
+      canonicalJSON(f.statement),
+    ]),
+    f.privateKey,
+  ).toString("base64");
+  assert.throws(() => verifyWorkspaceFixture(f, canonicalJSON(envelope)), /signature/);
+  f.trustBytes = legacy.trustBytes;
+  f.expected.trustProfileSHA256 = hash(f.trustBytes);
+  f.statement.trustProfileSHA256 = hash(f.trustBytes);
+  assert.throws(() => prepareRelease(f), /trust/);
+});
+
+test("v5 requires an exact, fresh, synthetic scan even for a newly signed replacement", () => {
+  for (const change of [
+    (f) => {
+      f.scan.collection.profile.sandboxImage = qualification.profile.sandboxImage;
+    },
+    (f) => {
+      f.scan.collection.checks[0].inspectedBytes = 0;
+    },
+    (f) => {
+      f.scan.collection.checks.pop();
+    },
+    (f) => {
+      f.scan.collection.checks[4].matches = 1;
+    },
+    (f) => {
+      f.scan.collection.run.startedAt = "2026-09-06T09:59:59.999Z";
+    },
+    (f) => {
+      f.scan.collection.run.finishedAt = f.diagnostic.workspaceSource.startedAt;
+    },
+    (f) => {
+      f.scan.gatewayCleanup = "unknown";
+    },
+    (f) => {
+      f.scan.credentialSource = "local";
+    },
+    (f) => {
+      f.scan.tools.cliSHA256 = "0".repeat(64);
+    },
+    (f) => {
+      f.scan.sourceRevision = "0".repeat(40);
+    },
+    (f) => {
+      f.scan.schemaVersion = qualification.envelope.schemaVersion;
+    },
+    (f) => {
+      f.scan = JSON.parse(
+        readFileSync(
+          new URL("../deploy/openshell/evidence/0.1.14-69137f9a/receipt.json", import.meta.url),
+        ),
+      ).qualification;
+    },
+  ]) {
+    const f = releaseInputs();
+    change(f);
+    bindReleaseEvidence(f);
+    assert.throws(() => verifyWorkspaceFixture(f), /scan/i, String(change));
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test("v5 rejects substitutions across the signed diagnostic, trust and publication", () => {
+  for (const change of [
+    (f) => {
+      f.diagnostic.schemaVersion = "dataground.dev.openshell-runtime-diagnostic/v7";
+    },
+    (f) => {
+      f.diagnostic.checks.splice(3, 1);
+    },
+    (f) => {
+      f.diagnostic.workspaceExport.ownedSessions = 10;
+    },
+    (f) => {
+      f.diagnostic.cleanup.providerBinding.name = "other";
+    },
+    (f) => {
+      f.diagnostic.gatewayCleanup = "unknown";
+    },
+    (f) => {
+      f.diagnostic.run.resources.gateway = `dg-runtime-gateway-${f.diagnostic.run.id}`;
+    },
+    (f) => {
+      f.diagnostic.run.model = "other";
+    },
+    (f) => {
+      f.diagnostic.profile.supervisorImage = JSON.parse(profile).artifacts.supervisor;
+    },
+    (f) => {
+      f.diagnostic.profile.renderedGatewaySHA256 = hash(gatewayTemplate);
+    },
+    (f) => {
+      f.diagnostic.profile.sandboxImage = `sha256:${"0".repeat(64)}`;
+    },
+    (f) => {
+      f.diagnostic.profile.runtimePolicySHA256 = "0".repeat(64);
+    },
+    (f) => {
+      f.statement.publication.architecture = "arm64";
+    },
+    (f) => {
+      f.statement.publication.sourceCommit = "2".repeat(40);
+    },
+    (f) => {
+      f.statement.profileSHA256 = hash(profile);
+    },
+    (f) => {
+      f.trust.profileSHA256 = hash(profile);
+    },
+    (f) => {
+      f.artifacts.supervisorBundle = Buffer.from("legacy");
+    },
+    (f) => {
+      f.expected.minimumGeneration++;
+    },
+    (f) => {
+      f.expected.rejectedAcceptanceIds.add(f.statement.acceptanceId);
+    },
+    (f) => {
+      f.expected.now = Date.parse(f.statement.expiresAt);
+    },
+  ]) {
+    const f = releaseInputs();
+    change(f);
+    bindReleaseEvidence(f);
+    assert.throws(() => verifyWorkspaceFixture(f), String(change));
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test("v5 rechecks the independently pinned scan and rejects ambiguous or missing bytes", () => {
+  const f = releaseInputs();
+  const original = f.artifacts.credentialScan;
+  delete f.artifacts.credentialScan;
+  assert.throws(() => prepareRelease(f), /snapshot/);
+  f.artifacts.credentialScan = Buffer.concat([original, Buffer.from("\n")]);
+  assert.throws(() => prepareRelease(f), /digest/);
+  f.statement.credentialScanSHA256 = hash(f.artifacts.credentialScan);
+  assert.throws(() => prepareRelease(f), /canonical/);
+  const pinned = f.trustBytes;
+  f.scan.collection.checks[0].inspectedBytes++;
+  bindReleaseEvidence(f);
+  f.trustBytes = pinned;
+  f.expected.trustProfileSHA256 = hash(pinned);
+  f.statement.trustProfileSHA256 = hash(pinned);
+  assert.throws(() => verifyWorkspaceFixture(f), /trust/);
+});
+
+test("v5 preparation requires every build step and the pinned Linux amd64 supervisor", () => {
+  for (const change of [
+    (f) => {
+      f.f.jobs.jobs[0].steps[0].conclusion = "skipped";
+    },
+    (f) => {
+      f.f.jobs.jobs[0].steps.pop();
+    },
+    (f) => {
+      f.f.jobs.jobs[1].steps.pop();
+    },
+    (f) => {
+      f.f.jobs.jobs[0].steps.push(f.f.jobs.jobs[0].steps[0]);
+    },
+    (f) => {
+      f.pulled.Id = `sha256:${"0".repeat(64)}`;
+    },
+    (f) => {
+      f.pulled.Architecture = "arm64";
+    },
+    (f) => {
+      f.pulled.RepoDigests = [];
+    },
+    (f) => {
+      f.f.image.Config.Labels["dataground.dev.process-owner-fixture"] = "true";
+    },
+  ]) {
+    const f = releaseInputs();
+    change(f);
+    assert.throws(() => prepareRelease(f), /steps|supervisor|metadata/, String(change));
+  }
+});
+
+test("v5 offline image proof rejects a fixture layer or different helper revision", () => {
+  for (const label of [
+    "dataground.dev.process-owner-fixture",
+    "dataground.dev.workspace-export-revision",
+  ]) {
+    const f = releaseInputs();
+    f.f.image.Config.Labels[label] = "2".repeat(40);
+    bindWorkspaceImage(f);
+    f.scan.collection.profile.sandboxImage = `${imageRepository}@${f.statement.publication.digest}`;
+    bindReleaseEvidence(f);
+    assert.throws(() => verifyWorkspaceFixture(f), /configuration/);
   }
 });

@@ -10,54 +10,63 @@ import {
 import { verifyPublication } from "./check-codex-candidate-publication.mjs";
 import { verifyDiagnostic } from "./check-openshell-runtime-diagnostic.mjs";
 
+import {
+  checkPulledSupervisor,
+  checkReleaseEvidence,
+  releaseProfileSHA256,
+} from "./openshell-0114-acceptance.mjs";
+
 const root = resolve(import.meta.dirname, "..");
 const profile = readFileSync(join(root, "deploy/openshell/development-profile.json"));
-const schema = JSON.parse(
-  readFileSync(join(root, "deploy/openshell/local-runtime-acceptance.schema.json")),
-);
-const strictSchema = JSON.parse(
-  readFileSync(join(root, "deploy/openshell/local-strict-runtime-acceptance.schema.json")),
-);
-const workspaceSchema = JSON.parse(
-  readFileSync(join(root, "deploy/openshell/local-workspace-runtime-acceptance.schema.json")),
-);
-const ownedWorkspaceSchema = JSON.parse(
-  readFileSync(join(root, "deploy/openshell/local-owned-workspace-runtime-acceptance.schema.json")),
-);
+const contracts = [
+  { version: 1, file: "local", diagnostic: 3, candidate: "codex" },
+  { version: 2, file: "local-strict", diagnostic: 5, candidate: "codex" },
+  { version: 3, file: "local-workspace", diagnostic: 6, candidate: "codex-workspace" },
+  { version: 4, file: "local-owned-workspace", diagnostic: 7, candidate: "codex-workspace-export" },
+  {
+    version: 5,
+    file: "local-0114",
+    diagnostic: 9,
+    candidate: "codex-workspace-export-0114",
+    openShellVersion: "0.1.14",
+  },
+];
 const ajv = new Ajv2020({ strict: true, allErrors: true });
 addFormats(ajv);
-ajv.addSchema(schema);
-ajv.addSchema(strictSchema);
-ajv.addSchema(workspaceSchema);
-ajv.addSchema(ownedWorkspaceSchema);
+const schemas = contracts.map(({ file }) =>
+  JSON.parse(readFileSync(join(root, `deploy/openshell/${file}-runtime-acceptance.schema.json`))),
+);
+for (const schema of schemas) ajv.addSchema(schema);
 const documents = (suffix) => ({
-  anyOf: [schema, strictSchema, workspaceSchema, ownedWorkspaceSchema].map((value) => ({
-    $ref: `${value.$id}${suffix}`,
-  })),
+  anyOf: schemas.map((value) => ({ $ref: `${value.$id}${suffix}` })),
 });
 const validateEnvelope = ajv.compile(documents(""));
 const validateStatement = ajv.compile(documents("#/$defs/statement"));
 const validateTrust = ajv.compile(documents("#/$defs/trust"));
 const day = 24 * 60 * 60 * 1000;
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const ownedWorkspaceAcceptance = (statement) =>
-  statement.contract === "dataground.local-runtime-acceptance-statement/v4";
-const acceptanceVersion = (statement) =>
-  ownedWorkspaceAcceptance(statement)
-    ? 4
-    : statement.contract === "dataground.local-runtime-acceptance-statement/v3"
-      ? 3
-      : statement.contract === "dataground.local-runtime-acceptance-statement/v2"
-        ? 2
-        : 1;
+function contractFor(statement) {
+  const match = contracts.find(
+    ({ version }) =>
+      statement.contract === `dataground.local-runtime-acceptance-statement/v${version}`,
+  );
+  if (!match) throw new Error("Unsupported local acceptance contract.");
+  return match;
+}
+
+function requireSelection(statement, expected) {
+  if (contractFor(statement).openShellVersion !== expected.openShellVersion)
+    throw new Error("Acceptance requires the matching OpenShell release selector.");
+}
+
+const acceptanceVersion = (statement) => contractFor(statement).version;
+const releaseAcceptance = (statement) => acceptanceVersion(statement) === 5;
+const ownedWorkspaceAcceptance = (statement) => acceptanceVersion(statement) >= 4;
 const workspaceAcceptance = (statement) => acceptanceVersion(statement) >= 3;
 const strictAcceptance = (statement) => acceptanceVersion(statement) >= 2;
-const runtimeCandidate = (statement) =>
-  ownedWorkspaceAcceptance(statement)
-    ? "codex-workspace-export"
-    : workspaceAcceptance(statement)
-      ? "codex-workspace"
-      : "codex";
+const candidateSupervisor = (statement) =>
+  strictAcceptance(statement) && !releaseAcceptance(statement);
+const runtimeCandidate = (statement) => contractFor(statement).candidate;
 const domain = (statement) =>
   `DataGround local candidate runtime acceptance v${acceptanceVersion(statement)}\n`;
 
@@ -109,6 +118,8 @@ function decode(value, length) {
 }
 
 function validateBindings(statement, trustBytes, artifacts, expected) {
+  requireSelection(statement, expected);
+  const release = releaseAcceptance(statement);
   const trust = parse(trustBytes, validateTrust);
   const strict = strictAcceptance(statement);
   if (
@@ -121,7 +132,7 @@ function validateBindings(statement, trustBytes, artifacts, expected) {
     statement.sourceRevision !== expected.sourceRevision ||
     !sameScope(statement.scope, trust.scope) ||
     statement.reviewerId !== trust.reviewerId ||
-    statement.profileSHA256 !== hash(profile)
+    statement.profileSHA256 !== (release ? releaseProfileSHA256 : hash(profile))
   )
     throw new Error("Acceptance trust, source, scope or profile does not match.");
 
@@ -139,16 +150,10 @@ function validateBindings(statement, trustBytes, artifacts, expected) {
     timestamp(trust.notAfter) < expires
   )
     throw new Error("Acceptance or signing trust is premature, expired or too broad.");
-  for (const [name, maximum] of Object.entries({
-    diagnostic: 64 << 10,
-    manifest: 1 << 20,
-    imageConfig: 1 << 20,
-    bundle: 4 << 20,
-    trustedRoot: 1 << 20,
-    ...(strict
-      ? { supervisorManifest: 1 << 20, supervisorImageConfig: 1 << 20, supervisorBundle: 4 << 20 }
-      : {}),
-  })) {
+  const files = evidenceFiles(statement);
+  if (release && Object.keys(artifacts).some((key) => !Object.hasOwn(files, key)))
+    throw new Error("Unexpected release evidence.");
+  for (const [name, [, maximum]] of Object.entries(files)) {
     if (
       !Buffer.isBuffer(artifacts[name]) ||
       artifacts[name].length === 0 ||
@@ -159,6 +164,7 @@ function validateBindings(statement, trustBytes, artifacts, expected) {
   }
   if (
     hash(artifacts.diagnostic) !== statement.diagnosticSHA256 ||
+    (release && hash(artifacts.credentialScan) !== statement.credentialScanSHA256) ||
     hash(artifacts.imageConfig) !== statement.configSHA256 ||
     hash(artifacts.bundle) !== statement.bundleSHA256 ||
     hash(artifacts.manifest) !== statement.publication.digest.slice(7) ||
@@ -166,9 +172,17 @@ function validateBindings(statement, trustBytes, artifacts, expected) {
   )
     throw new Error("Acceptance evidence digest does not match.");
   const diagnostic = JSON.parse(artifacts.diagnostic.toString("utf8"));
-  if (
+  if (release) {
+    const scan = JSON.parse(artifacts.credentialScan.toString("utf8"));
+    if (
+      !canonicalJSON(diagnostic).equals(artifacts.diagnostic) ||
+      !canonicalJSON(scan).equals(artifacts.credentialScan)
+    )
+      throw new Error("Release evidence must use canonical JSON.");
+    checkReleaseEvidence(statement, trust, diagnostic, scan, expires);
+  } else if (
     diagnostic.schemaVersion !==
-      `dataground.dev.openshell-runtime-diagnostic/v${ownedWorkspaceAcceptance(statement) ? 7 : workspaceAcceptance(statement) ? 6 : strict ? 5 : 3}` ||
+      `dataground.dev.openshell-runtime-diagnostic/v${contractFor(statement).diagnostic}` ||
     verifyDiagnostic(diagnostic, {
       sourceCommit: statement.sourceRevision,
       candidateImage: statement.localImageId,
@@ -176,7 +190,10 @@ function validateBindings(statement, trustBytes, artifacts, expected) {
       workspaceExport: ownedWorkspaceAcceptance(statement),
       questions: false,
       ...(strict ? { supervisorImage: statement.supervisor.localImageId } : {}),
-    }).length ||
+    }).length
+  )
+    throw new Error("Acceptance diagnostic does not match the selected profile.");
+  if (
     diagnostic.run.model !== statement.model ||
     issued <= Date.parse(diagnostic.run.finishedAt) ||
     expires > Date.parse(diagnostic.run.finishedAt) + day ||
@@ -186,7 +203,7 @@ function validateBindings(statement, trustBytes, artifacts, expected) {
   )
     throw new Error("Acceptance diagnostic, model, image identity or evidence age is invalid.");
   if (
-    strict &&
+    candidateSupervisor(statement) &&
     (hash(artifacts.supervisorManifest) !== statement.supervisor.publication.digest.slice(7) ||
       hash(artifacts.supervisorImageConfig) !== statement.supervisor.configSHA256 ||
       hash(artifacts.supervisorBundle) !== statement.supervisor.bundleSHA256 ||
@@ -210,7 +227,7 @@ function verifyImage(statement, trust, artifacts, run) {
     run,
     runtimeCandidate(statement),
   );
-  if (strictAcceptance(statement)) {
+  if (candidateSupervisor(statement)) {
     verifyOfflineAttestationSnapshots(
       statement.supervisor.publication,
       {
@@ -236,12 +253,13 @@ export function prepareAcceptance(statementBytes, trustBytes, artifacts, expecte
   if (publication.imageId !== statement.localImageId) {
     throw new Error("The pulled published image does not match the local diagnostic.");
   }
-  if (strictAcceptance(statement)) {
+  if (candidateSupervisor(statement)) {
     const supervisor = verifyPublication(statement.supervisor.publication, run, "supervisor");
     if (supervisor.imageId !== statement.supervisor.localImageId) {
       throw new Error("The pulled supervisor does not match the local diagnostic.");
     }
   }
+  if (releaseAcceptance(statement)) checkPulledSupervisor(run);
   validateBindings(statement, trustBytes, artifacts, expected);
   return Buffer.concat([Buffer.from(domain(statement)), statementBytes]);
 }
@@ -302,7 +320,18 @@ export function verifyAcceptance(envelopeBytes, trustBytes, artifacts, expected,
           workspaceChangesContract: statement.workspaceChangesContract,
         }
       : {}),
-    ...(strictAcceptance(statement)
+    ...(releaseAcceptance(statement)
+      ? {
+          openShellVersion: contractFor(statement).openShellVersion,
+          profileSHA256: statement.profileSHA256,
+          credentialScanSHA256: statement.credentialScanSHA256,
+          supervisorImage: diagnostic.profile.supervisorImage,
+          gatewayConfigSHA256: diagnostic.profile.renderedGatewaySHA256,
+          enforcementDigest: `sha256:${diagnostic.profile.runtimePolicySHA256}`,
+          governedWorkerEligible: false,
+        }
+      : {}),
+    ...(candidateSupervisor(statement)
       ? {
           supervisorImage: `ghcr.io/asabla/dataground-supervisor-candidate@${statement.supervisor.publication.digest}`,
           supervisorLocalImageId: statement.supervisor.localImageId,
@@ -313,31 +342,39 @@ export function verifyAcceptance(envelopeBytes, trustBytes, artifacts, expected,
   };
 }
 
-function acquire(directory, strict) {
+function evidenceFiles(statement) {
+  return {
+    diagnostic: ["diagnostic.json", 64 << 10],
+    manifest: ["manifest.json", 1 << 20],
+    imageConfig: ["image-config.json", 1 << 20],
+    bundle: ["bundle.jsonl", 4 << 20],
+    trustedRoot: ["trusted-root.jsonl", 1 << 20],
+    ...(releaseAcceptance(statement) ? { credentialScan: ["credential-scan.json", 64 << 10] } : {}),
+    ...(candidateSupervisor(statement)
+      ? {
+          supervisorManifest: ["supervisor-manifest.json", 1 << 20],
+          supervisorImageConfig: ["supervisor-image-config.json", 1 << 20],
+          supervisorBundle: ["supervisor-bundle.jsonl", 4 << 20],
+        }
+      : {}),
+  };
+}
+
+function acquire(directory, statement) {
   if (!isAbsolute(directory) || normalize(directory) !== directory)
     throw new Error("Evidence directory must be a clean absolute path.");
   return Object.fromEntries(
-    Object.entries({
-      diagnostic: ["diagnostic.json", 64 << 10],
-      manifest: ["manifest.json", 1 << 20],
-      imageConfig: ["image-config.json", 1 << 20],
-      bundle: ["bundle.jsonl", 4 << 20],
-      trustedRoot: ["trusted-root.jsonl", 1 << 20],
-      ...(strict
-        ? {
-            supervisorManifest: ["supervisor-manifest.json", 1 << 20],
-            supervisorImageConfig: ["supervisor-image-config.json", 1 << 20],
-            supervisorBundle: ["supervisor-bundle.jsonl", 4 << 20],
-          }
-        : {}),
-    }).map(([key, [file, maximum]]) => [key, readPrivateSnapshot(join(directory, file), maximum)]),
+    Object.entries(evidenceFiles(statement)).map(([key, [file, maximum]]) => [
+      key,
+      readPrivateSnapshot(join(directory, file), maximum),
+    ]),
   );
 }
 
 if (import.meta.main) {
   try {
     const [
-      mode,
+      command,
       documentFile,
       trustFile,
       directory,
@@ -345,6 +382,8 @@ if (import.meta.main) {
       sourceRevision,
       ...options
     ] = process.argv.slice(2);
+    const release = command === "prepare-0.1.14" || command === "verify-0.1.14";
+    const mode = release ? command.split("-")[0] : command;
     if (
       !["prepare", "verify"].includes(mode) ||
       (mode === "prepare" ? options.length !== 1 : ![5, 6].includes(options.length))
@@ -353,11 +392,14 @@ if (import.meta.main) {
     const document = readPrivateSnapshot(documentFile, 64 << 10);
     const trust = readPrivateSnapshot(trustFile, 64 << 10);
     const value = parse(document, mode === "prepare" ? validateStatement : validateEnvelope);
-    const artifacts = acquire(
-      directory,
-      strictAcceptance(mode === "prepare" ? value : value.statement),
-    );
-    const expected = { trustProfileSHA256, sourceRevision };
+    const statement = mode === "prepare" ? value : value.statement;
+    const expected = {
+      trustProfileSHA256,
+      sourceRevision,
+      ...(release ? { openShellVersion: "0.1.14" } : {}),
+    };
+    requireSelection(statement, expected);
+    const artifacts = acquire(directory, statement);
     if (mode === "prepare") {
       const [output] = options;
       if (!isAbsolute(output) || normalize(output) !== output)

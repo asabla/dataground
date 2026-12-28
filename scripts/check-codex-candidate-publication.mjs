@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { candidateImageConfiguration, candidateProfile } from "./candidate-publication-profile.mjs";
+import { requireSuccessfulSteps } from "./openshell-local-release-review.mjs";
 
 const repository = "asabla/dataground";
 const repositoryURL = `https://github.com/${repository}`;
@@ -112,15 +113,29 @@ export function verifyCandidateAttestation(scope, run = execute, files, candidat
   return invocation;
 }
 
+export function pullPublishedImage(reference, platform, run = execute) {
+  const { invoke, parse } = commands(run);
+  invoke("docker", ["pull", "--quiet", "--platform", platform, reference]);
+  const images = parse("docker", ["image", "inspect", reference]);
+  return Array.isArray(images) && images.length === 1 ? images[0] : null;
+}
+
 export function verifyPublication(scope, run = execute, candidate = "codex") {
-  const { imageRepository, workflow, buildJob, architectures } = candidateProfile(candidate);
+  const {
+    imageRepository,
+    workflow,
+    buildJob,
+    architectures,
+    requiredBuildSteps,
+    requiredPublishSteps,
+  } = candidateProfile(candidate);
   const { digest, sourceCommit, runId, runAttempt, architecture } = scope;
   requireCondition(
     architectures.includes(architecture),
     "Exact candidate architecture is required.",
   );
   const invocation = verifyCandidateAttestation(scope, run, undefined, candidate);
-  const { invoke, parse } = commands(run);
+  const { parse } = commands(run);
 
   // Signing happens before the job finishes: a valid signature can belong to a
   // failed publication. Read the immutable attempt, not the latest rerun state.
@@ -158,20 +173,25 @@ export function verifyPublication(scope, run = execute, candidate = "codex") {
       ),
     "The attested build and publication jobs did not both complete successfully.",
   );
-  invoke("docker", [
-    "pull",
-    "--quiet",
-    "--platform",
-    `linux/${architecture}`,
-    `${imageRepository}@${digest}`,
-  ]);
-  const images = parse("docker", ["image", "inspect", `${imageRepository}@${digest}`]);
-  const image = Array.isArray(images) && images.length === 1 ? images[0] : null;
+  if (requiredBuildSteps) {
+    requireSuccessfulSteps(
+      jobs.jobs.find((job) => job.name === buildJob),
+      requiredBuildSteps,
+    );
+  }
+  if (requiredPublishSteps) {
+    requireSuccessfulSteps(
+      jobs.jobs.find((job) => job.name === "publish-candidate"),
+      requiredPublishSteps,
+    );
+  }
+  const image = pullPublishedImage(`${imageRepository}@${digest}`, `linux/${architecture}`, run);
   requireCondition(
     digestPattern.test(image?.Id ?? "") &&
       image.Os === "linux" &&
       image.Architecture === architecture &&
-      image.RepoDigests?.includes(`${imageRepository}@${digest}`) &&
+      Array.isArray(image.RepoDigests) &&
+      image.RepoDigests.includes(`${imageRepository}@${digest}`) &&
       candidateImageConfiguration(image.Config, candidate, sourceCommit),
     "Pulled candidate image does not match the required architecture and isolation metadata.",
   );

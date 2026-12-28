@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dataground.dev/schemas/openshell-runtime-diagnostic-v9.json",
+  "title": "OpenShell 0.1.14 owned workspace runtime diagnostic",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "certificationEligible",
+    "profile",
+    "run",
+    "checks",
+    "cleanup",
+    "result",
+    "candidateCredentialCheck",
+    "policySource",
+    "workspaceSource",
+    "workspaceExport",
+    "profileSHA256",
+    "credentialScanSHA256",
+    "gatewayCleanup"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "dataground.dev.openshell-runtime-diagnostic/v9"
+    },
+    "certificationEligible": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-diagnostic-v7.json#/properties/certificationEligible"
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "openshellCommit",
+        "gatewayImage",
+        "supervisorImage",
+        "sandboxImage",
+        "runtimeVersion",
+        "runtimeSchemaCanonicalSHA256",
+        "gatewayEndpoint",
+        "driver",
+        "composeSHA256",
+        "gatewayConfigSHA256",
+        "runtimePolicySHA256",
+        "providerProfileSourceSHA256",
+        "renderedGatewaySHA256"
+      ],
+      "properties": {
+        "openshellCommit": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/commit"
+        },
+        "gatewayImage": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/imageDigest"
+        },
+        "supervisorImage": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/imageDigest"
+        },
+        "sandboxImage": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "runtimeVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "runtimeSchemaCanonicalSHA256": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/sha256"
+        },
+        "gatewayEndpoint": {
+          "const": "http://127.0.0.1:8080"
+        },
+        "driver": {
+          "const": "docker"
+        },
+        "composeSHA256": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/sha256"
+        },
+        "gatewayConfigSHA256": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/sha256"
+        },
+        "runtimePolicySHA256": {
+          "const": "a1d56c0470c3264c4c37183352d783ebb67911d92ef2eb6ec5f7c76c61f69f39"
+        },
+        "providerProfileSourceSHA256": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/sha256"
+        },
+        "renderedGatewaySHA256": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/sha256"
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "resources",
+        "startedAt",
+        "finishedAt",
+        "origin",
+        "sourceCommit",
+        "model"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gateway",
+            "sandbox",
+            "provider",
+            "runtime",
+            "workspace"
+          ],
+          "properties": {
+            "gateway": {
+              "type": "string",
+              "pattern": "^dg-canary-gateway-[a-f0-9]{32}$"
+            },
+            "sandbox": {
+              "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/sandboxName"
+            },
+            "provider": {
+              "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/providerName"
+            },
+            "runtime": {
+              "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/runtimeName"
+            },
+            "workspace": {
+              "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/workspaceName"
+            }
+          }
+        },
+        "startedAt": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/timestamp"
+        },
+        "finishedAt": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/timestamp"
+        },
+        "origin": {
+          "const": "local"
+        },
+        "sourceCommit": {
+          "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/commit"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        }
+      }
+    },
+    "checks": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-diagnostic-v7.json#/properties/checks"
+    },
+    "cleanup": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-diagnostic-v7.json#/properties/cleanup"
+    },
+    "result": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-diagnostic-v7.json#/properties/result"
+    },
+    "candidateCredentialCheck": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-diagnostic-v7.json#/properties/candidateCredentialCheck"
+    },
+    "policySource": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-diagnostic-v7.json#/properties/policySource"
+    },
+    "workspaceSource": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-diagnostic-v7.json#/properties/workspaceSource"
+    },
+    "workspaceExport": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-diagnostic-v7.json#/properties/workspaceExport"
+    },
+    "profileSHA256": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/sha256"
+    },
+    "credentialScanSHA256": {
+      "$ref": "https://dataground.dev/schemas/openshell-runtime-conformance-evidence-v2.json#/$defs/sha256"
+    },
+    "gatewayCleanup": {
+      "const": "removed"
+    }
+  }
+}

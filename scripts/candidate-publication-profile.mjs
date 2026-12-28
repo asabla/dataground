@@ -55,7 +55,24 @@ const profiles = Object.freeze({
   }),
 });
 
+const release0114 = Object.freeze({
+  ...profiles["codex-workspace-export"],
+  architectures: Object.freeze(["amd64"]),
+  requiredPublishSteps: Object.freeze([
+    "Download the exact successful build artifact",
+    "Verify and load the tested image",
+    "Publish the exact candidate digest",
+    "Attest the published candidate provenance",
+  ]),
+  requiredBuildSteps: Object.freeze([
+    "Verify native commands and owned workspace export on OpenShell 0.1.14",
+    "Package the exact tested image",
+    "Upload the tested image archive",
+  ]),
+});
+
 export function candidateProfile(candidate) {
+  if (candidate === "codex-workspace-export-0114") return release0114;
   if (!Object.hasOwn(profiles, candidate)) throw new Error("Unknown candidate profile.");
   return profiles[candidate];
 }
@@ -68,6 +85,8 @@ export function candidateImageConfiguration(config, candidate, sourceCommit) {
   const user = Object.hasOwn(config, "User") ? config.User : "";
   return (
     user === profile.user &&
+    (profile !== release0114 ||
+      !Object.hasOwn(config.Labels ?? {}, "dataground.dev.process-owner-fixture")) &&
     config.Labels?.["org.opencontainers.image.source"] === "https://github.com/asabla/dataground" &&
     config.Labels?.["dataground.dev.certification-eligible"] === "false" &&
     (profile.sourceRevisionLabels ?? []).every(
