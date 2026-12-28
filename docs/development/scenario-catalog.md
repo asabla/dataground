@@ -38,6 +38,8 @@ check repeated and reordered synthetic journal delivery and retain the existing
 patch round trip. The reconciler checks the exact deadline boundary using a
 fixed clock.
 
+[Go coverage evidence](go-coverage.md) reports statement coverage and skipped tests for the focused CI suite.
+
 The catalog establishes repeatable behavior for synthetic data. Provisioned
 database conformance and accepted live runtime qualification have their own
 [verification and release gates](../implementation/verification-and-release-gates.md).

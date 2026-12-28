@@ -1,0 +1,14 @@
+{
+  "github.com/asabla/dataground/cmd/dataground-api": { "baseline": 54.3, "minimum": 54 },
+  "github.com/asabla/dataground/cmd/dataground-worker": { "baseline": 62.7, "minimum": 62 },
+  "github.com/asabla/dataground/internal/api": { "baseline": 71.5, "minimum": 71 },
+  "github.com/asabla/dataground/internal/domain": { "baseline": 79.8, "minimum": 79 },
+  "github.com/asabla/dataground/internal/lifecycle/invocation": { "baseline": 93.8, "minimum": 93 },
+  "github.com/asabla/dataground/internal/lifecycle/publication": {
+    "baseline": 86.7,
+    "minimum": 86
+  },
+  "github.com/asabla/dataground/internal/reconcile": { "baseline": 80.5, "minimum": 80 },
+  "github.com/asabla/dataground/internal/reference": { "baseline": 86.3, "minimum": 86 },
+  "github.com/asabla/dataground/internal/runtime": { "baseline": 91.6, "minimum": 91 }
+}

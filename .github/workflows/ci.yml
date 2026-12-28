@@ -114,6 +114,54 @@ jobs:
       - name: Fuzz completed patch events
         run: go test ./internal/runtime -run '^$' -fuzz '^FuzzCompletedPatchRoundTrip$' -fuzztime 5s -parallel 2
 
+  go-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: .go-version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Measure package coverage
+        id: measure
+        run: |
+          mkdir -p "$RUNNER_TEMP/go-coverage"
+          go test -count=1 -json -coverprofile="$RUNNER_TEMP/go-coverage/coverage.out" \
+            ./cmd/dataground-api ./cmd/dataground-worker \
+            ./internal/api ./internal/domain ./internal/lifecycle/... ./internal/reconcile \
+            ./internal/reference ./internal/runtime ./internal/runtime/codex \
+            ./internal/runtime/nativehost ./internal/runtime/runtimetest \
+            > "$RUNNER_TEMP/go-coverage/events.json"
+
+      - name: Report coverage and enforce package minimums
+        if: always() && steps.measure.outcome != 'skipped'
+        shell: bash
+        run: |
+          node scripts/report-go-coverage.mjs "$RUNNER_TEMP/go-coverage/events.json" \
+            | tee "$RUNNER_TEMP/go-coverage/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage evidence
+        if: always() && steps.measure.outcome != 'skipped'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: go-coverage
+          path: |
+            ${{ runner.temp }}/go-coverage/coverage.out
+            ${{ runner.temp }}/go-coverage/summary.md
+          retention-days: 30
+
   rosetta-http-conformance:
     runs-on: ubuntu-latest
     timeout-minutes: 10
