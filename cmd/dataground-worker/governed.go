@@ -147,6 +147,22 @@ func (authorizer durableProviderCredentialAuthorizer) AuthorizeProviderCredentia
 	return err
 }
 
+// Governed plans admit exactly one provider. Never derive the profile or
+// authorization identity from a model request or native session.
+func governedInferenceCheck(scope runtimeCertificationTarget, credentials execution.ProviderCredentialUseAuthorizer) func(context.Context, persistence.InvocationRuntimeTarget) error {
+	return func(ctx context.Context, target persistence.InvocationRuntimeTarget) error {
+		if credentials == nil || target.IsolationDomainID != scope.isolationDomainID || target.ServiceID != scope.serviceID ||
+			target.RevisionID != scope.revisionID || target.RuntimeProfile != reconcile.CodexAppServerRuntimeProfileV1 {
+			return execution.ErrProviderCredentialUseDenied
+		}
+		return credentials.AuthorizeProviderCredentialUse(ctx, execution.ProviderCredentialUse{
+			IsolationDomainID: target.IsolationDomainID, RevisionID: target.RevisionID, OperationID: target.OperationID,
+			ProviderProfile: governedProviderProfile, Purpose: execution.ProviderCredentialPurposeAgentInference,
+			Phase: execution.ProviderCredentialPhaseEffect, ActorID: target.ActorID, CorrelationID: target.CorrelationID,
+		})
+	}
+}
+
 func (store governedExecutionPlanStore) GetExecutionPlan(
 	ctx context.Context,
 	isolationDomainID string,
@@ -538,6 +554,7 @@ func composeWorkerDriver(
 	var preparer *reconcile.InvocationWorkspacePreparer
 	var completion *reconcile.InvocationWorkspaceCompletion
 	var admission *execution.Admission
+	credentials := durableProviderCredentialAuthorizer{repository: repository}
 	if config.sourceEnabled() {
 		sourceStore, sourceErr := s3store.NewWorkspaceSourceStore(objectStore)
 		if sourceErr != nil {
@@ -557,9 +574,9 @@ func composeWorkerDriver(
 				return fail(err)
 			}
 		}
-		admission, err = execution.NewWorkspaceCredentialMediatedAdmission(plans, bundles, provider, durableProviderCredentialAuthorizer{repository: repository}, sourcePlan)
+		admission, err = execution.NewWorkspaceCredentialMediatedAdmission(plans, bundles, provider, credentials, sourcePlan)
 	} else {
-		admission, err = execution.NewCredentialMediatedAdmission(plans, bundles, provider, durableProviderCredentialAuthorizer{repository: repository})
+		admission, err = execution.NewCredentialMediatedAdmission(plans, bundles, provider, credentials)
 	}
 	if err != nil {
 		return fail(err)
@@ -607,6 +624,7 @@ func composeWorkerDriver(
 		governedCodexRuntimeAdapterFactory{},
 		artifactFinalizer,
 		reconcile.InvocationRuntimeDriverConfig{
+			AuthorizeInference:  governedInferenceCheck(config.runtimeTarget(), credentials),
 			WorkspaceCompletion: completion,
 			WorkspacePreparer:   preparer,
 			LeaseDuration:       governedRuntimeLeaseDuration,
