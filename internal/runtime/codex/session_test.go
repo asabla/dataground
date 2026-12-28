@@ -3,13 +3,79 @@ package codex_test
 import (
 	"context"
 	"errors"
+	"reflect"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/asabla/dataground/internal/domain"
 	dgruntime "github.com/asabla/dataground/internal/runtime"
 	"github.com/asabla/dataground/internal/runtime/codex"
+	"github.com/asabla/dataground/internal/runtime/runtimetest"
 )
+
+func TestSharedSequentialSessionContract(t *testing.T) {
+	t.Parallel()
+	firstDone := make(chan struct{})
+	var finish sync.Once
+	const threadID = "thread"
+	const firstID = runtimetest.NativeCanary + "first"
+	const secondID = runtimetest.NativeCanary + "second"
+	transport := newScriptedSession(t, func(server *scriptServer) {
+		server.completeStart(threadID, firstID)
+		<-firstDone
+		server.notify("thread/tokenUsage/updated", sessionUsage(firstID, 10))
+		server.notify("turn/completed", map[string]any{
+			"threadId": threadID,
+			"turn":     map[string]any{"id": firstID, "status": "completed"},
+		})
+
+		start := server.read()
+		server.requireMethod(start, "turn/start")
+		var next struct {
+			ThreadID string `json:"threadId"`
+			Input    []struct {
+				Text string `json:"text"`
+			} `json:"input"`
+		}
+		server.decodeParams(start, &next)
+		if next.ThreadID != threadID || len(next.Input) != 1 || next.Input[0].Text != "Second session turn." {
+			t.Error("second start did not send the new prompt to the existing thread")
+		}
+		server.acceptTurnStart(start.ID, threadID, secondID)
+		server.notify("thread/tokenUsage/updated", sessionUsage(firstID, 100))
+		server.notify("thread/tokenUsage/updated", sessionUsage(secondID, 30))
+
+		interrupt := server.read()
+		server.requireMethod(interrupt, "turn/interrupt")
+		var target map[string]string
+		server.decodeParams(interrupt, &target)
+		if !reflect.DeepEqual(target, map[string]string{"threadId": threadID, "turnId": secondID}) {
+			t.Error("interrupt changed its native target")
+		}
+		server.respond(interrupt.ID, map[string]any{})
+		server.notify("turn/completed", map[string]any{
+			"threadId": threadID,
+			"turn":     map[string]any{"id": secondID, "status": "interrupted"},
+		})
+	})
+	session, err := codex.NewSession(transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimetest.RunSequentialSession(t, runtimetest.SequentialSessionFixture{
+		Adapter:     session,
+		FinishFirst: func() { finish.Do(func() { close(firstDone) }) },
+		Verify: func(ctx context.Context) error {
+			select {
+			case err := <-transport.scriptDone:
+				return err
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+}
 
 func TestSessionOwnsSequentialTurnsAndFreezesOldHandles(t *testing.T) {
 	t.Parallel()
