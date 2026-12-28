@@ -1180,6 +1180,27 @@ test("owned acceptance binds the full helper image and v7 diagnostic under a sep
   );
 });
 
+test("neither synthetic 0.1.14 receipt can supply a signed owned runtime diagnostic", () => {
+  for (const file of ["smoke.json", "receipt.json"]) {
+    const f = ownedInputs();
+    f.artifacts.diagnostic = readFileSync(
+      new URL(`../deploy/openshell/evidence/0.1.14-69137f9a/${file}`, import.meta.url),
+    );
+    // Bind the real receipt digest and revision, including in the test signature.
+    // Rejection must come from the diagnostic contract before image verification.
+    f.statement.sourceRevision = "69137f9a3cd88d676c91f5cd1a095fe9467d087b";
+    f.expected.sourceRevision = f.statement.sourceRevision;
+    f.statement.diagnosticSHA256 = hash(f.artifacts.diagnostic);
+    assert.throws(
+      () =>
+        prepareAcceptance(canonicalJSON(f.statement), f.trustBytes, f.artifacts, f.expected, f.run),
+      /Acceptance diagnostic/,
+    );
+    assert.throws(() => verifyWorkspaceFixture(f), /Acceptance diagnostic/);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
 test("owned acceptance rejects signed helper substitutions and mixed helper revisions", () => {
   for (const key of [
     "dataground.dev.native-owner-contract",

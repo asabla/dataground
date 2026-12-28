@@ -19,6 +19,7 @@ const run = {
 };
 const job = {
   name: "local-release",
+  head_sha: revision,
   run_id: Number(runID),
   run_attempt: 1,
   status: "completed",
@@ -60,6 +61,8 @@ test("review rejects untrusted run or substituted revision and attempt", () => {
 test("review rejects failed, partial, skipped or ambiguous jobs", () => {
   for (const changes of [
     { name: "verify" },
+    { head_sha: "b".repeat(40) },
+    { steps: [...job.steps, { ...job.steps[0], conclusion: "skipped" }] },
     { run_id: 123 },
     { run_attempt: 2 },
     { status: "in_progress" },

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "dataground.dev.openshell-local-release-smoke-receipt/v1",
+  "scope": "loopback-development-smoke",
+  "release": "0.1.14",
+  "candidateSHA256": "7ce65f9f9ea393c35bb08a6c3ca76d8f99dd2f6ed2cef068af74f09478401000",
+  "workflowSHA256": "b5e626e14ea19a95e756acb08fd54daa39ddb4a9829f513337da3229548d371d",
+  "testSHA256": "258980893e48cbfce5091ca1e5a999f1472693cb4f1d14d656e2913188c0ed69",
+  "sourceRevision": "69137f9a3cd88d676c91f5cd1a095fe9467d087b",
+  "runID": "52326171935",
+  "attempt": "1",
+  "event": "push",
+  "credentialSource": "synthetic-only",
+  "coverage": [
+    "local-release-lifecycle",
+    "strict-policy-smoke",
+    "synthetic-environment-non-exposure",
+    "model-free-runtime-lifecycle",
+    "local-release-cleanup"
+  ],
+  "credentialEvidenceAccepted": false,
+  "governedWorkerEligible": false,
+  "productionCertifiable": false
+}
