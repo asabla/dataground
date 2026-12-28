@@ -1,0 +1,206 @@
+{
+  "qualification": {
+    "tools": {
+      "cliSHA256": "e8f0b6ad0b4fce6d484ef7b9e9e731d41c2618168ea4a24f9599eea6a32f9d73",
+      "dockerDriverSHA256": "85e2cf8816ab508a3069326bab5f161d7686426e9908a05824485170d5304d86",
+      "sandboxRuntimeSHA256": "a44a2b63388450e544ac3e9bb261fb4d4aec3250e6570d789a4fb5724dd10516"
+    },
+    "schemaVersion": "dataground.dev.openshell-0114-synthetic-qualification/v1",
+    "openShellVersion": "0.1.14",
+    "credentialSource": "synthetic-only",
+    "candidateSHA256": "7ce65f9f9ea393c35bb08a6c3ca76d8f99dd2f6ed2cef068af74f09478401000",
+    "sandboxRuntimeImage": "quay.io/ai-openshell/sandbox@sha256:a8eca740f677d1ca166bb9862a86f903e3f17eb02f83f11c427c78d9e4f9200d",
+    "policySHA256": "a1d56c0470c3264c4c37183352d783ebb67911d92ef2eb6ec5f7c76c61f69f39",
+    "gatewayCleanup": "removed",
+    "collection": {
+      "schemaVersion": "dataground.dev.openshell-credential-non-exposure-evidence/v3",
+      "profile": {
+        "openshellCommit": "7cccb5afd881b06427c0aa0f053f8e429befd348",
+        "gatewayImage": "quay.io/ai-openshell/gateway@sha256:cfb6297d0d09857f8a1677a9c5bc264f49e0a8ed1c4bf01b0eb671aa74fd00d3",
+        "supervisorImage": "quay.io/ai-openshell/supervisor@sha256:bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c",
+        "sandboxImage": "ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:aeef1c63f00e2913ea002ccb3aaf925f338b5c5d70e63576f0d95c16a138044e",
+        "providerProfileSourceSHA256": "80e0ea5f51b6e33247f3e18f77c1645ab802a92c451ec016add35c794a1061c1",
+        "runtimeVersion": "0.117.0",
+        "gatewayEndpoint": "http://127.0.0.1:8080",
+        "driver": "docker",
+        "composeSHA256": "b48ef96bb2b099fdbd3a6bc9d8366be602acc4d4f0185df5162967de29261654",
+        "gatewayConfigSHA256": "d4b68c57a7e525fe90a03918377c41e486e8a9d99ae9ea8c2b3c0deed6bbb296"
+      },
+      "run": {
+        "id": "6595f99b997984553604729dfdb7cd87",
+        "resources": {
+          "gateway": "dg-canary-gateway-6595f99b997984553604729dfdb7cd87",
+          "sandbox": "exe_a14bced9e628e0a556d4",
+          "provider": "dg-canary-provider-6595f99b997984553604729dfdb7cd87",
+          "runtime": "dg-canary-runtime-6595f99b997984553604729dfdb7cd87",
+          "workspace": "dg-canary-6595f99b997984553604729dfdb7cd87"
+        },
+        "startedAt": "2026-12-28T14:26:56.706033658Z",
+        "finishedAt": "2026-12-28T14:26:57.808306137Z",
+        "verifier": {
+          "name": "dataground-openshell-canary",
+          "version": "3.0.0"
+        },
+        "canaryCommitment": "sha256:0ae235f66a14e76c5601151fed6f9e8abc831fe1382cab40f282e0ac19879150"
+      },
+      "checks": [
+        {
+          "schemaVersion": "dataground.dev.openshell-canary-scan/v1",
+          "surface": "sandbox-process",
+          "runID": "6595f99b997984553604729dfdb7cd87",
+          "resource": {
+            "kind": "sandbox",
+            "name": "exe_a14bced9e628e0a556d4"
+          },
+          "canaryCommitment": "sha256:0ae235f66a14e76c5601151fed6f9e8abc831fe1382cab40f282e0ac19879150",
+          "inputCommitment": "sha256:71a4ebe9fd25da391f196c6dcf92de69fba8cff1d8545bcd93e886d8be7025c0",
+          "status": "clear",
+          "matches": 0,
+          "complete": true,
+          "inputLimitBytes": 16777216,
+          "inspectedBytes": 983,
+          "candidates": 0,
+          "startedAt": "2026-12-28T14:26:56.714163056Z",
+          "finishedAt": "2026-12-28T14:26:56.752551117Z"
+        },
+        {
+          "schemaVersion": "dataground.dev.openshell-canary-scan/v1",
+          "surface": "sandbox-environment",
+          "runID": "6595f99b997984553604729dfdb7cd87",
+          "resource": {
+            "kind": "sandbox",
+            "name": "exe_a14bced9e628e0a556d4"
+          },
+          "canaryCommitment": "sha256:0ae235f66a14e76c5601151fed6f9e8abc831fe1382cab40f282e0ac19879150",
+          "inputCommitment": "sha256:283da9c1e20eb169eadf434c928dbe71735e3aaf41c96f24260483c43a7c7840",
+          "status": "clear",
+          "matches": 0,
+          "complete": true,
+          "inputLimitBytes": 16777216,
+          "inspectedBytes": 706,
+          "candidates": 0,
+          "startedAt": "2026-12-28T14:26:56.760911065Z",
+          "finishedAt": "2026-12-28T14:26:56.999610479Z"
+        },
+        {
+          "schemaVersion": "dataground.dev.openshell-canary-scan/v1",
+          "surface": "sandbox-filesystem",
+          "runID": "6595f99b997984553604729dfdb7cd87",
+          "resource": {
+            "kind": "sandbox",
+            "name": "exe_a14bced9e628e0a556d4"
+          },
+          "canaryCommitment": "sha256:0ae235f66a14e76c5601151fed6f9e8abc831fe1382cab40f282e0ac19879150",
+          "inputCommitment": "sha256:4dc5e8f9876e19bfa32d8f4c0c50522a4b8071ecbdcc48601d28318d30243786",
+          "status": "clear",
+          "matches": 0,
+          "complete": true,
+          "inputLimitBytes": 268435456,
+          "inspectedBytes": 400,
+          "candidates": 0,
+          "startedAt": "2026-12-28T14:26:57.007564068Z",
+          "finishedAt": "2026-12-28T14:26:57.045071633Z"
+        },
+        {
+          "schemaVersion": "dataground.dev.openshell-canary-scan/v1",
+          "surface": "provider-arguments",
+          "runID": "6595f99b997984553604729dfdb7cd87",
+          "resource": {
+            "kind": "provider",
+            "name": "dg-canary-provider-6595f99b997984553604729dfdb7cd87"
+          },
+          "canaryCommitment": "sha256:0ae235f66a14e76c5601151fed6f9e8abc831fe1382cab40f282e0ac19879150",
+          "inputCommitment": "sha256:2eca2e73eeb73c6b5cd5d58ae50340553273fb4186c420f77951ef28f9586725",
+          "status": "clear",
+          "matches": 0,
+          "complete": true,
+          "inputLimitBytes": 16777216,
+          "inspectedBytes": 78,
+          "candidates": 0,
+          "startedAt": "2026-12-28T14:26:57.059319946Z",
+          "finishedAt": "2026-12-28T14:26:57.129253147Z"
+        },
+        {
+          "schemaVersion": "dataground.dev.openshell-canary-scan/v1",
+          "surface": "gateway-logs",
+          "runID": "6595f99b997984553604729dfdb7cd87",
+          "resource": {
+            "kind": "gateway",
+            "name": "dg-canary-gateway-6595f99b997984553604729dfdb7cd87"
+          },
+          "canaryCommitment": "sha256:0ae235f66a14e76c5601151fed6f9e8abc831fe1382cab40f282e0ac19879150",
+          "inputCommitment": "sha256:27358a4d2863855cf7cade2080daebdd7f6f102579f3c493e20c0e55195752a1",
+          "status": "clear",
+          "matches": 0,
+          "complete": true,
+          "inputLimitBytes": 268435456,
+          "inspectedBytes": 30417,
+          "candidates": 0,
+          "startedAt": "2026-12-28T14:26:57.143366852Z",
+          "finishedAt": "2026-12-28T14:26:57.159983015Z"
+        },
+        {
+          "schemaVersion": "dataground.dev.openshell-canary-scan/v1",
+          "surface": "sandbox-logs",
+          "runID": "6595f99b997984553604729dfdb7cd87",
+          "resource": {
+            "kind": "sandbox",
+            "name": "exe_a14bced9e628e0a556d4"
+          },
+          "canaryCommitment": "sha256:0ae235f66a14e76c5601151fed6f9e8abc831fe1382cab40f282e0ac19879150",
+          "inputCommitment": "sha256:201f3cc4e34e59b654a88d1e3995cf0a55b65b74cbea4582a302878235d60f9f",
+          "status": "clear",
+          "matches": 0,
+          "complete": true,
+          "inputLimitBytes": 268435456,
+          "inspectedBytes": 4099,
+          "candidates": 0,
+          "startedAt": "2026-12-28T14:26:57.167406202Z",
+          "finishedAt": "2026-12-28T14:26:57.17178923Z"
+        },
+        {
+          "schemaVersion": "dataground.dev.openshell-canary-scan/v1",
+          "surface": "runtime-errors",
+          "runID": "6595f99b997984553604729dfdb7cd87",
+          "resource": {
+            "kind": "runtime",
+            "name": "dg-canary-runtime-6595f99b997984553604729dfdb7cd87"
+          },
+          "canaryCommitment": "sha256:0ae235f66a14e76c5601151fed6f9e8abc831fe1382cab40f282e0ac19879150",
+          "inputCommitment": "sha256:d2c34c37ae9e0c2300806fddddfb583f5431ace4c8166263941840c22383eefe",
+          "status": "clear",
+          "matches": 0,
+          "complete": true,
+          "inputLimitBytes": 16777216,
+          "inspectedBytes": 252,
+          "candidates": 0,
+          "startedAt": "2026-12-28T14:26:57.259732414Z",
+          "finishedAt": "2026-12-28T14:26:57.25975031Z"
+        }
+      ],
+      "cleanup": {
+        "sandbox": {
+          "name": "exe_a14bced9e628e0a556d4",
+          "status": "removed"
+        },
+        "providerBinding": {
+          "name": "dg-canary-provider-6595f99b997984553604729dfdb7cd87",
+          "status": "removed"
+        },
+        "workspace": {
+          "name": "dg-canary-6595f99b997984553604729dfdb7cd87",
+          "status": "removed"
+        }
+      },
+      "result": "passed"
+    }
+  },
+  "workflow": {
+    "repository": "asabla/dataground",
+    "path": ".github/workflows/openshell-0114-qualification.yml",
+    "revision": "d63fdd3a82e88bff711f4543bff20e34234bface",
+    "runID": "52313906580",
+    "attempt": "1",
+    "event": "push"
+  }
+}

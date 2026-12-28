@@ -30,3 +30,27 @@ Select a successful push to `main` and check out the exact workflow revision. Ve
 All seven scans must inspect bytes and find zero matches. They cover sandbox processes, environment and filesystem, provider arguments, gateway logs, the retained sandbox log window and runtime errors. Cleanup covers the sandbox, provider, verifier workspace and gateway. The workflow checks residual containers, volumes and workspace entries before publication.
 
 A successful receipt covers synthetic non-exposure on those inputs only. Independent review, native runtime conformance, workspace acceptance and a separately reviewed cutover with rollback evidence remain outstanding. The [0.1.12 receipt](openshell-qualification.md) retains its own review history. The [governed worker](governed-worker.md) remains pinned to 0.0.86.
+
+## Receipt for independent review
+
+The [retained 0.1.14 receipt](../../deploy/openshell/evidence/openshell-0114-synthetic-qualification-52313906580-1.json) records seven nonempty scans with zero synthetic credential matches. The launcher confirmed removal of the sandbox, provider binding, workspace and gateway. The [qualification job](https://github.com/asabla/dataground/actions/runs/52313906580/job/161791119850) checked for residual containers, volumes and workspace entries before uploading the receipt.
+
+| Provenance | Value |
+| --- | --- |
+| Main source revision | `d63fdd3a82e88bff711f4543bff20e34234bface` |
+| Workflow attempt | [52313906580, attempt 1](https://github.com/asabla/dataground/actions/runs/52313906580/attempts/1) |
+| Uploaded artifact | [18059156146](https://github.com/asabla/dataground/actions/runs/52313906580/artifacts/18059156146) |
+| Archive SHA-256 | `296e3da56892e20fb93c2425e13356beffbeb7df8a5cf61e27a7c118bc06c260` |
+| Receipt SHA-256 | `02911f10438f0776252c1ba212f7592b8f2a16de39c5671f07cc6a5249dc1d93` |
+
+| Surface | Bytes inspected |
+| --- | ---: |
+| sandbox-process | 983 |
+| sandbox-environment | 706 |
+| sandbox-filesystem | 400 |
+| provider-arguments | 78 |
+| gateway-logs | 30,417 |
+| sandbox-logs | 4,099 |
+| runtime-errors | 252 |
+
+Repository tests check the retained bytes, pinned inputs and workflow identity. Independent acceptance remains pending. Record any approval in a separate review against this exact revision and attempt.

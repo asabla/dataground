@@ -13,29 +13,45 @@ import {
 const contract = await qualificationContract("0.1.12");
 const current = await qualificationContract("0.1.14");
 
-test("the retained qualification receipt matches the verified main-branch attempt", async () => {
-  const bytes = await readFile(
-    new URL(
-      "../deploy/openshell/evidence/openshell-0112-synthetic-qualification-52284621408-1.json",
-      import.meta.url,
-    ),
-  );
-  assert.equal(
-    createHash("sha256").update(bytes).digest("hex"),
-    "0f5809fd0a6e42f03b9978f890d42142632cea8d62d24890bc3d04ac3667d436",
-  );
-  assert.deepEqual(
-    verifyReceipt(JSON.parse(bytes), contract, {
-      repository: "asabla/dataground",
-      path: ".github/workflows/openshell-0112-qualification.yml",
-      revision: "47e6cd396606bf0bc3aa417322ffa5f56bf29d29",
-      runID: "52284621408",
-      attempt: "1",
-      event: "push",
-    }),
-    [],
-  );
-});
+for (const { version, contract: selected, releaseID, runID, revision, digest } of [
+  {
+    version: "0.1.12",
+    contract,
+    releaseID: "0112",
+    runID: "52284621408",
+    revision: "47e6cd396606bf0bc3aa417322ffa5f56bf29d29",
+    digest: "0f5809fd0a6e42f03b9978f890d42142632cea8d62d24890bc3d04ac3667d436",
+  },
+  {
+    version: "0.1.14",
+    contract: current,
+    releaseID: "0114",
+    runID: "52313906580",
+    revision: "d63fdd3a82e88bff711f4543bff20e34234bface",
+    digest: "02911f10438f0776252c1ba212f7592b8f2a16de39c5671f07cc6a5249dc1d93",
+  },
+]) {
+  test(`the retained ${version} receipt matches the verified main-branch attempt`, async () => {
+    const bytes = await readFile(
+      new URL(
+        `../deploy/openshell/evidence/openshell-${releaseID}-synthetic-qualification-${runID}-1.json`,
+        import.meta.url,
+      ),
+    );
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), digest);
+    assert.deepEqual(
+      verifyReceipt(JSON.parse(bytes), selected, {
+        repository: "asabla/dataground",
+        path: `.github/workflows/openshell-${releaseID}-qualification.yml`,
+        revision,
+        runID,
+        attempt: "1",
+        event: "push",
+      }),
+      [],
+    );
+  });
+}
 
 function fixture(selected = contract) {
   const collection = representativeEvidence();
