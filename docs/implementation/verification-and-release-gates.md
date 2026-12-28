@@ -1,5 +1,7 @@
 # Verification and release gates
 
+The [release evidence inventory](release-evidence-inventory.md) links the current evidence and remaining prerequisites to these gates.
+
 ## Pull-request gate
 
 - Source requirement or ADR is linked.
