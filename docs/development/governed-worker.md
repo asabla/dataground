@@ -115,6 +115,12 @@ A replacement worker can finish a pending export from the original confirmed cle
 
 `TestOwnedWorkspaceAcceptanceActualEvidence` checks the Go consumer against an ephemeral v4 test fixture produced by `scripts/local-runtime-acceptance-test-fixture.mjs`. Set `DATAGROUND_OWNED_RUNTIME_ACCEPTANCE_TEST_DIRECTORY` to that private fixture directory and use the pinned Node and GitHub CLI binaries on `PATH`. It verifies the real signature and image proofs, rejects a stale generation and source-only downgrade, and uses a test gateway observer. The check passed on 2026-10-30 with the retained v7 diagnostic and its exact published images. It creates no operational trust and does not start a worker.
 
+### Rehearse a release change and rollback
+
+The synthetic [worker migration tests](../../cmd/dataground-worker/runtime_migration_test.go) exercise readiness, owned startup and export with simulated verifier output and gateway observations. The standalone 0.1.14 receipt remains ineligible even if the image, model and helper contracts match. A failed gateway observation disables the checker for that worker's lifetime.
+
+To roll back after a failed deployment observation, close the failed worker, restore the compatible deployment and reviewed plan, then start a replacement with independently verified pins. Preserve the current generation floor and rejected acceptance IDs. If the previous acceptance is no longer valid, obtain a fresh one. Confirm readiness against the restored gateway before resuming work. These tests do not establish live deployment or rollback evidence.
+
 ## Install a reviewed execution plan
 
 For the strict local profile, first [compile and install the checked development enforcement bundle](development-enforcement.md). Use that command's exact scoped bundle identifier and policy digest in the plan below. This supplies the policy object and immutable catalog binding; publication, approval policy, provider grants, and signed runtime acceptance remain separate prerequisites.
