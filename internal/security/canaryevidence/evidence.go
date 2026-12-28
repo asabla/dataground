@@ -56,7 +56,7 @@ type Config struct {
 	// DiagnosticImage binds an experimental local image and permanently disables
 	// serialization of the result as accepted credential evidence.
 	DiagnosticImage  string
-	Qualification    bool
+	Qualification    string
 	RunID            string
 	CanaryCommitment string
 	Resources        Resources
@@ -140,6 +140,9 @@ func runEvidence(ctx context.Context, config Config, now func() time.Time) (Resu
 	finishedAt := now().UTC()
 
 	var outcome error
+	if collectionErr == nil && config.Qualification == canaryprofile.Release0114 {
+		collectionErr = collection.RequireSamples()
+	}
 	if collectionErr != nil {
 		outcome = errors.Join(outcome, ErrCollection, collectionErr)
 		if err := ctx.Err(); err != nil {
@@ -157,15 +160,16 @@ func runEvidence(ctx context.Context, config Config, now func() time.Time) (Resu
 	}
 
 	profileIdentity := canaryprofile.Current()
-	if config.Qualification {
-		profileIdentity = canaryprofile.Qualification()
+	if config.Qualification != "" {
+		profile, _ := canaryprofile.Qualification(config.Qualification)
+		profileIdentity = profile.Identity
 	}
 	if config.DiagnosticImage != "" {
 		profileIdentity.SandboxImage = config.DiagnosticImage
 	}
 	return Result{
 		diagnostic:    config.DiagnosticImage != "",
-		qualification: config.Qualification,
+		qualification: config.Qualification != "",
 		evidence: evidence{
 			SchemaVersion: canaryprofile.SchemaVersion,
 			Profile: profile{
@@ -219,7 +223,12 @@ func (result Result) QualificationCollection() (json.RawMessage, error) {
 }
 
 func validate(config Config) error {
-	if (config.DiagnosticImage != "" && (config.Qualification || !diagnosticImagePattern.MatchString(config.DiagnosticImage))) ||
+	if config.Qualification != "" {
+		if _, ok := canaryprofile.Qualification(config.Qualification); !ok || config.DiagnosticImage != "" {
+			return ErrInvalidConfiguration
+		}
+	}
+	if (config.DiagnosticImage != "" && !diagnosticImagePattern.MatchString(config.DiagnosticImage)) ||
 		config.Cleanup.Sandbox == nil ||
 		config.Cleanup.ProviderBinding == nil ||
 		config.Cleanup.Workspace == nil ||

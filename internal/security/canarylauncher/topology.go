@@ -34,6 +34,7 @@ type topologyWorkspace struct {
 	gatewayInfo   os.FileInfo
 	stateInfo     os.FileInfo
 	jwtInfo       os.FileInfo
+	toolsInfo     os.FileInfo
 	removed       bool
 }
 
@@ -257,13 +258,18 @@ func (workspace *topologyWorkspace) Cleanup(ctx context.Context) error {
 		!os.SameFile(stateInfo, workspace.stateInfo) {
 		return ErrLaunch
 	}
-	for _, directory := range []struct {
+	type ownedDirectory struct {
 		path string
 		info os.FileInfo
-	}{
+	}
+	directories := []ownedDirectory{
 		{path: workspace.jwtPath, info: workspace.jwtInfo},
 		{path: workspace.statePath, info: workspace.stateInfo},
-	} {
+	}
+	if workspace.toolsInfo != nil {
+		directories = append(directories, ownedDirectory{filepath.Join(workspace.path, "tools"), workspace.toolsInfo})
+	}
+	for _, directory := range directories {
 		current, err := os.Lstat(directory.path)
 		if err != nil ||
 			current.Mode()&os.ModeSymlink != 0 ||

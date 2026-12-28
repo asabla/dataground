@@ -154,6 +154,20 @@ func scanFailure(err error) error {
 	return ErrScan
 }
 
+// RequireSamples applies the stricter qualification coverage rule after
+// collection, preserving the historical evidence contract for empty streams.
+func (collection Collection) RequireSamples() error {
+	if !collection.complete || len(collection.reports) != len(surfaceOrder) {
+		return ErrCollectionIncomplete
+	}
+	for i, report := range collection.reports {
+		if !report.InspectedInput() {
+			return sourceError(surfaceOrder[i], ErrCollectionIncomplete)
+		}
+	}
+	return nil
+}
+
 func (collection Collection) MarshalJSON() ([]byte, error) {
 	if !collection.complete {
 		return nil, ErrCollectionIncomplete

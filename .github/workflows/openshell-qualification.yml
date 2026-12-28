@@ -1,0 +1,139 @@
+name: Run OpenShell synthetic qualification
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: .go-version
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 11.15.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Select archived qualification inputs
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in
+            0.1.12) digest=16514493d337562f6ba8c6b38169328a6bb71c771e96aabb329293d75a22d4fa ;;
+            0.1.14) digest=f3549fde61787306c2f1fca441a2f45cb2b68d6db2f23984593c58a17aa0774c ;;
+            *) exit 1 ;;
+          esac
+          archive="deploy/openshell/credential-evidence/$VERSION-inputs/local/release.json"
+          printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict -
+          printf 'RELEASE=%s\nRELEASE_ID=%s\nARCHIVE=%s\n' "$VERSION" "${VERSION//./}" "$archive" >>"$GITHUB_ENV"
+
+      - name: Extract checksum-verified CLI
+        run: |
+          umask 077
+          root="$RUNNER_TEMP/qualification"
+          install -d -m 0700 "$root/cli"
+          url=$(jq -er '.releaseBaseURL + "/v" + .version + "/" + .packages.amd64.name' "$ARCHIVE")
+          digest=$(jq -er '.packages.amd64.sha256' "$ARCHIVE")
+          package="$root/openshell-package"
+          curl --fail --location --silent --show-error --retry 3 --max-redirs 5 \
+            --proto '=https' --tlsv1.2 "$url" --output "$package"
+          printf '%s  %s\n' "$digest" "$package" | sha256sum --check --strict -
+          if [[ "$RELEASE" == 0.1.12 ]]; then
+            dpkg-deb --extract "$package" "$root/cli"
+            binary="$root/cli/usr/bin/openshell"
+          else
+            tar -xzf "$package" --no-same-owner -C "$root/cli" openshell
+            binary="$root/cli/openshell"
+          fi
+          "$binary" --version | grep -Fx "openshell $RELEASE"
+          printf 'CLI=%s\n' "$binary" >>"$GITHUB_ENV"
+
+      - name: Build and verify the external Docker driver and sandbox executable
+        if: inputs.version == '0.1.14'
+        run: bash scripts/openshell-0114-qualification-tools.sh "$RUNNER_TEMP/qualification/tools"
+
+      - name: Produce and verify live synthetic evidence
+        run: |
+          umask 077
+          root="$RUNNER_TEMP/qualification"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          install -d -m 0700 "$root/work"
+          args=("--qualify-$RELEASE")
+          if [[ "$RELEASE" == 0.1.14 ]]; then
+            args+=(--qualification-tools "$root/tools/usr/local/libexec")
+          fi
+          timeout 20m go run ./cmd/dataground-openshell-canary "${args[@]}" \
+            --openshell-binary "$CLI" --workspace-root "$root/work" > "$root/report.json"
+          node "scripts/check-openshell-$RELEASE_ID-qualification.mjs" --record \
+            "$root/report.json" "$root/receipt.json"
+          digest=$(sha256sum "$root/receipt.json" | cut -d ' ' -f1)
+          printf "Verified synthetic qualification receipt SHA-256 \x60%s\x60.\n" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Require complete resource removal
+        if: always()
+        run: |
+          for label in com.docker.compose.project openshell.sandbox_namespace; do
+            containers=$(docker ps --all --filter "label=$label" --format "{{.Label \"$label\"}}")
+            volumes=$(docker volume ls --filter "label=$label" --format "{{.Label \"$label\"}}")
+            if grep -Eq '^dg_canary_|^dg-canary-' <<< "$containers"$'\n'"$volumes"; then
+              echo "Qualification Docker resources remain."
+              exit 1
+            fi
+          done
+
+          workspace="$RUNNER_TEMP/qualification/work"
+          test ! -L "$workspace"
+          if [ -d "$workspace" ]; then
+            remaining=$(find "$workspace" -mindepth 1 -maxdepth 1 ! -name .policy -print -quit)
+            test -z "$remaining"
+          fi
+          policy="$workspace/.policy"
+          test ! -L "$policy"
+          if [ -d "$policy" ]; then
+            remaining=$(find "$policy" -mindepth 1 ! -name .dataground-policy-workspace.lock -print -quit)
+            test -z "$remaining"
+          fi
+          lock="$policy/.dataground-policy-workspace.lock"
+          test ! -L "$lock"
+          if [ -e "$lock" ]; then
+            test -f "$lock"
+            test "$(stat --format '%u:%a:%s' "$lock")" = "$(id -u):600:0"
+          fi
+
+      - name: Upload verified qualification receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openshell-${{ env.RELEASE_ID }}-synthetic-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualification/receipt.json
+          if-no-files-found: error
+          retention-days: 30

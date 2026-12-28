@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	WorkspaceCLIVersion = "0.1.14"
+	WorkspaceCLIVersion = canaryprofile.Release0114
 	localWorkspace      = "default"
 	workspacePageSize   = 100
 	workspacePageLimit  = 16
@@ -27,7 +27,7 @@ func (provider *Provider) usesWorkspaceCLI() bool {
 
 func (provider *Provider) requiresPublishedHostKey() bool {
 	switch strings.TrimPrefix(provider.expected, "v") {
-	case canaryprofile.QualificationVersion, WorkspaceCLIVersion:
+	case canaryprofile.Release0112, WorkspaceCLIVersion:
 		return true
 	default:
 		return false

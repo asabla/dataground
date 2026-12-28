@@ -1,0 +1,59 @@
+name: OpenShell 0.1.14 synthetic qualification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/openshell-0114-qualification.yml"
+      - ".github/workflows/openshell-qualification.yml"
+      - "scripts/openshell-0114-qualification-tools.sh"
+      - "cmd/dataground-openshell-canary/**"
+      - "deploy/openshell/credential-evidence/**"
+      - "deploy/openshell/*credential*.json"
+      - "deploy/openshell/development-profile.json"
+      - "internal/execution/**"
+      - "internal/runtime/codex/**"
+      - "internal/security/canary*/**"
+      - "scripts/*openshell*qualification*.mjs"
+      - "scripts/*openshell-credential*.mjs"
+      - ".go-version"
+      - ".nvmrc"
+      - "go.mod"
+      - "go.sum"
+      - "package.json"
+      - "pnpm-lock.yaml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/openshell-0114-qualification.yml"
+      - ".github/workflows/openshell-qualification.yml"
+      - "scripts/openshell-0114-qualification-tools.sh"
+      - "cmd/dataground-openshell-canary/**"
+      - "deploy/openshell/credential-evidence/**"
+      - "deploy/openshell/*credential*.json"
+      - "deploy/openshell/development-profile.json"
+      - "internal/execution/**"
+      - "internal/runtime/codex/**"
+      - "internal/security/canary*/**"
+      - "scripts/*openshell*qualification*.mjs"
+      - "scripts/*openshell-credential*.mjs"
+      - ".go-version"
+      - ".nvmrc"
+      - "go.mod"
+      - "go.sum"
+      - "package.json"
+      - "pnpm-lock.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openshell-0114-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  synthetic-credential-qualification:
+    uses: ./.github/workflows/openshell-qualification.yml
+    with:
+      version: "0.1.14"
