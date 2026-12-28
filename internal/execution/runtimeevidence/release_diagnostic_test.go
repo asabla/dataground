@@ -2,8 +2,10 @@ package runtimeevidence
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,8 +64,15 @@ func TestReleaseDiagnosticSerialization(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &got) != nil {
 		t.Fatal("v9 serialization failed", err)
 	}
+	profileBytes, err := os.ReadFile("../../../deploy/openshell/runtime-0114-profile.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ProfileSHA256 != fmt.Sprintf("%x", sha256.Sum256(profileBytes)) {
+		t.Fatal("diagnostic does not bind the checked 0.1.14 release profile")
+	}
 	profile, _ := canaryprofile.Qualification(canaryprofile.Release0114)
-	if got.SchemaVersion != "dataground.dev.openshell-runtime-diagnostic/v9" || got.CredentialScanSHA256 != release.scan || got.ProfileSHA256 != releaseProfileSHA256 ||
+	if got.SchemaVersion != "dataground.dev.openshell-runtime-diagnostic/v9" || got.CredentialScanSHA256 != release.scan ||
 		got.Run.Resources.Gateway != release.gateway || got.Profile.RenderedGatewaySHA256 != release.rendered || got.Profile.SupervisorImage != profile.SupervisorImage ||
 		got.SupervisorCandidate != nil || got.GatewayCleanup != "removed" || got.CertificationEligible || got.Profile.ProviderProfileSourceSHA256 != profile.ProviderProfileSHA256 {
 		t.Fatal("incorrect release evidence")

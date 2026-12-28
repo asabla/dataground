@@ -3,12 +3,28 @@ name: OpenShell 0.1.14 published candidate scan
 on:
   workflow_dispatch:
   pull_request:
-    paths:
+    paths: &publication-inputs
       - .github/workflows/openshell-0114-publication.yml
+      - .github/workflows/codex-compatibility.yml
+      - cmd/dataground-openshell-0114/**
+      - deploy/openshell/runtime-0114-*.json
+      - deploy/openshell/runtime-conformance/0.1.14/**
+      - deploy/openshell/credential-evidence/0.1.14-*
+      - deploy/openshell/credential-evidence/0.1.14-*/**
+      - internal/execution/runtimeevidence/release_diagnostic*.go
+      - scripts/openshell-0114-*.mjs
+      - scripts/openshell-0114-qualification-tools.sh
+      - scripts/candidate-publication-profile.mjs
+      - scripts/check-codex-candidate-*.mjs
+      - scripts/check-openshell-runtime-diagnostic.mjs
+      - scripts/check-openshell-credential-evidence.mjs
+      - scripts/local-runtime-acceptance.mjs
+      - scripts/openshell-profile/release-0114.mjs
+      - scripts/openshell-qualification.mjs
+      - scripts/openshell-credential-candidate.mjs
   push:
     branches: [main]
-    paths:
-      - .github/workflows/openshell-0114-publication.yml
+    paths: *publication-inputs
 
 permissions:
   contents: read
@@ -29,6 +45,7 @@ jobs:
       PUBLICATION_RUN: "52390421696"
       PUBLICATION_ATTEMPT: "1"
       MANIFEST_DIGEST: sha256:d9163c8b70a497e1a15f42794c9dc549b347024111b4343ae2e81dbda69644d4
+      TESTED_IMAGE_ID: sha256:607684b3ffcabdfb342404f481d72239a24f5a6394c8476551043ae7afaa874a
     steps:
       - name: Check out the exact published source
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -91,6 +108,8 @@ jobs:
           docker buildx imagetools inspect --raw "ghcr.io/$image@$MANIFEST_DIGEST" > manifest.json
           printf '%s  manifest.json\n' "${MANIFEST_DIGEST#sha256:}" | sha256sum -c -
           config=$(jq -er '.config.digest | select(test("^sha256:[0-9a-f]{64}$"))' manifest.json)
+          # The native job also builds a separate process-owner fixture.
+          test "$config" = "$TESTED_IMAGE_ID"
           token=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$image:pull" | jq -er .token)
           printf 'Authorization: Bearer %s\n' "$token" | curl -fsSL --proto '=https' --header @- \
             --max-filesize 1048576 "https://ghcr.io/v2/$image/blobs/$config" > image-config.json

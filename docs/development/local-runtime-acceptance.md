@@ -192,12 +192,17 @@ image receipt.
 
 To repeat the synthetic check on the published image, dispatch the
 [published candidate scan](../../.github/workflows/openshell-0114-publication.yml)
-from `main`. Review the source revision, manifest digest, run and attempt together
-when changing candidates. The workflow checks out that exact revision and
+from `main`. CI also repeats this scan when the publication workflow, collector,
+verification scripts or 0.1.14 release inputs change. Review the source revision,
+manifest digest, tested image ID, run and attempt together when changing
+candidates. The signed manifest must reference the image ID recorded by the
+native build. The workflow checks out that exact published revision and
 uses its collector. It fetches authenticated Sigstore roots separately from
 the image proof. The public job summary retains only the publication identity,
 aggregate result and file hashes. The runner discards the private files.
-A reviewer preparing v5 must still collect fresh evidence locally.
+The profile check and Go serialization test separately validate the proposed
+revision against the release profile. A passing scan covers only the pinned
+publication. A reviewer preparing v5 must still collect fresh evidence locally.
 
 ### Collect a v9 diagnostic
 
