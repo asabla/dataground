@@ -15,9 +15,9 @@ func TestDeterministicAdapterContract(t *testing.T) {
 	Run(t, func(t *testing.T, scenario Scenario) Fixture {
 		adapter := &modelAdapter{scenario: scenario, events: make(chan dgruntime.Event, 16), done: make(chan struct{})}
 		return Fixture{Adapter: adapter, Release: adapter.release, Verify: func(context.Context) error {
-			if scenario == RejectApproval || scenario == RejectQuestion {
+			if scenario == RejectApproval || scenario == RejectQuestion || scenario == RejectSchema {
 				if adapter.started {
-					return errors.New("unsupported mode started the model")
+					return errors.New("unsupported capability started the model")
 				}
 			} else if !adapter.started || !adapter.finished {
 				return errors.New("model did not complete")
@@ -54,6 +54,9 @@ func (m *modelAdapter) Start(_ context.Context, request dgruntime.StartRequest) 
 		return nil, dgruntime.ErrSandboxMode
 	}
 	if request.Prompt == "" || request.WorkingDir != "/workspace" {
+		return nil, dgruntime.ErrProtocol
+	}
+	if request.OutputSchema != nil {
 		return nil, dgruntime.ErrProtocol
 	}
 	if m.started {

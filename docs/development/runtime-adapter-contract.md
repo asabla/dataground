@@ -16,9 +16,13 @@ The common cases require ordered text, tool, process, and file activity; repeate
 
 Set `Features.Approvals` only when this adapter configuration supports explicit decisions. Its fixtures must issue one process-execution approval, retain it until a platform decision, and check the exact native allow or deny response. Invalid decisions and duplicate resolution must fail. Set `Features.Questions` only when this configuration supports interactive questions. Its fixture must issue one single-choice prompt and one free-text prompt, then verify delivery of the original selected label and explicit text. The suite changes the displayed choice label to test that the adapter keeps an independent frozen mapping. Missing answers and duplicate answers must fail. Both interaction handles must lose authority when consumed. A feature set to false requires the corresponding interactive start to fail before a turn is admitted.
 
+Set `Features.StructuredOutput` only when a configuration forwards the exact output schema to the native runtime. The two fixtures send a final message using the schema's integer field and a final message with a string in that field. In both cases the adapter preserves the answer and reports the observed native lifecycle. The worker validates the authored output schema before starting the effect and checks the final value before publishing a result. A configuration without this feature must reject a schema-bearing start before admitting the native turn.
+
 Place `runtimetest.NativeCanary` in private native identifiers, activity commands and paths, failure details, and process errors. Use `runtimetest.OutputText` only for the intended public text. A fixture must translate the documented scenario into its native protocol; it must not replace the adapter with precomputed normalized events. The deterministic model inside the kit is the sole test-only exception. Additional native tests remain necessary for protocol limits, duplicate frames, blocked I/O, pending interaction cancellation and expiry, and other family-specific behavior.
 
-## Evidence limits
+## Evidence and capability gaps
+
+The [runtime family matrix](../implementation/runtime-family-readiness.md) tracks required capabilities, evidence levels and independent adapter milestones.
 
 This kit covers an internal invocation boundary. It does not certify a live runtime, provider, deployment, or capability manifest. It does not yet test resume, steering, runtime artifact events, artifact storage, structured output enforcement, or Hermes profile operations. Those boundaries need their own tests and accepted evidence before a release claim.
 

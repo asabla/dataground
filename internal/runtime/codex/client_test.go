@@ -502,6 +502,12 @@ func (server *scriptServer) writeRaw(value []byte) {
 
 func (server *scriptServer) completeStart(threadID, turnID string) {
 	server.t.Helper()
+	turn := server.readTurnStart(threadID)
+	server.acceptTurnStart(turn.ID, threadID, turnID)
+}
+
+func (server *scriptServer) readTurnStart(threadID string) wireRecord {
+	server.t.Helper()
 	initialize := server.read()
 	server.requireMethod(initialize, "initialize")
 	server.respond(initialize.ID, map[string]any{})
@@ -518,8 +524,13 @@ func (server *scriptServer) completeStart(threadID, turnID string) {
 	server.respond(thread.ID, map[string]any{"cwd": request.CWD, "thread": map[string]any{"id": threadID}})
 	turn := server.read()
 	server.requireMethod(turn, "turn/start")
+	return turn
+}
+
+func (server *scriptServer) acceptTurnStart(id json.RawMessage, threadID, turnID string) {
+	server.t.Helper()
 	server.notify("turn/started", map[string]any{"threadId": threadID, "turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
-	server.respond(turn.ID, map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
+	server.respond(id, map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
 }
 
 func collectEvents(t *testing.T, events <-chan dgruntime.Event, count int) []dgruntime.Event {
