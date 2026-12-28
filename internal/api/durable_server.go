@@ -66,7 +66,7 @@ func NewDurableHandler(
 	authorizer authz.Authorizer,
 	content ...DurableArtifactContentConfig,
 ) (http.Handler, error) {
-	return newDurableHandler(repository, authenticator, authorizer, nil, nil, nil, nil, content...)
+	return newDurableHandler(repository, authenticator, authorizer, durableHandlerOptions{artifactContent: content})
 }
 
 func NewGovernedDurableHandler(
@@ -83,7 +83,7 @@ func NewGovernedDurableHandler(
 	if err := repository.RequireInvocationDispatchTarget(ctx, dispatchTarget); err != nil {
 		return nil, err
 	}
-	return newDurableHandler(repository, authenticator, authorizer, nil, nil, &dispatchTarget, nil, content...)
+	return newDurableHandler(repository, authenticator, authorizer, durableHandlerOptions{dispatchTarget: &dispatchTarget, artifactContent: content})
 }
 
 // NewPublishingDurableHandler explicitly enables draft publication bootstrap.
@@ -92,7 +92,7 @@ func NewPublishingDurableHandler(ctx context.Context, repository *persistence.Re
 	if err := repository.RequirePublicationDispatchTarget(ctx, target); err != nil {
 		return nil, err
 	}
-	return newDurableHandler(repository, authenticator, authorizer, nil, nil, &target.Target, &target, content...)
+	return newDurableHandler(repository, authenticator, authorizer, durableHandlerOptions{dispatchTarget: &target.Target, publicationTarget: &target, artifactContent: content})
 }
 
 func NewDurableDPoPBoundHandler(
@@ -104,7 +104,7 @@ func NewDurableDPoPBoundHandler(
 	if binder == nil {
 		return nil, errors.New("DPoP request binder is required")
 	}
-	return newDurableHandler(repository, authenticator, authorizer, binder, nil, nil, nil)
+	return newDurableHandler(repository, authenticator, authorizer, durableHandlerOptions{binder: binder})
 }
 
 func NewDurableRateLimitedDPoPHandler(
@@ -120,26 +120,31 @@ func NewDurableRateLimitedDPoPHandler(
 	if rateLimiter == nil || isNilInterface(rateLimiter) {
 		return nil, errors.New("authentication rate limiter is required")
 	}
-	return newDurableHandler(repository, authenticator, authorizer, binder, rateLimiter, nil, nil)
+	return newDurableHandler(repository, authenticator, authorizer, durableHandlerOptions{binder: binder, rateLimiter: rateLimiter})
+}
+
+type durableHandlerOptions struct {
+	binder            *DPoPRequestBinder
+	rateLimiter       AuthenticationRateLimiter
+	dispatchTarget    *persistence.InvocationDispatchTarget
+	publicationTarget *persistence.DevelopmentPublicationInput
+	artifactContent   []DurableArtifactContentConfig
 }
 
 func newDurableHandler(
 	repository *persistence.Repository,
 	authenticator authn.Authenticator,
 	authorizer authz.Authorizer,
-	binder *DPoPRequestBinder,
-	rateLimiter AuthenticationRateLimiter,
-	dispatchTarget *persistence.InvocationDispatchTarget,
-	publicationTarget *persistence.DevelopmentPublicationInput,
-	content ...DurableArtifactContentConfig,
+	options durableHandlerOptions,
 ) (http.Handler, error) {
 	if repository == nil || !repository.Configured() {
 		return nil, errors.New("durable repository is required")
 	}
-	protected, err := newProtectedRoute(authenticator, authorizer, binder, rateLimiter)
+	protected, err := newProtectedRoute(authenticator, authorizer, options.binder, options.rateLimiter)
 	if err != nil {
 		return nil, err
 	}
+	dispatchTarget, publicationTarget := options.dispatchTarget, options.publicationTarget
 	if dispatchTarget != nil && !dispatchTarget.Valid() {
 		return nil, errors.New("governed invocation dispatch target is invalid")
 	}
@@ -177,7 +182,7 @@ func newDurableHandler(
 	if err != nil {
 		return nil, err
 	}
-	contentHandler, err := newArtifactContentHandler(repository, authorizer, content...)
+	contentHandler, err := newArtifactContentHandler(repository, authorizer, options.artifactContent...)
 	if err != nil {
 		return nil, err
 	}

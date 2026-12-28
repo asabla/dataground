@@ -475,56 +475,11 @@ func composeWorkerDriver(
 	fail := func(cause error) (reconcile.EffectDriver, *workerResources, error) {
 		return nil, nil, errors.Join(cause, resources.Close())
 	}
-	var checker runtimeCertificationReadiness
-	var candidateImage, model, acceptanceProfile string
-	var err error
-	if config.localAcceptance != nil {
-		if !config.localAcceptance.valid() {
-			return nil, nil, ErrRuntimeCertificationUnavailable
-		}
-		resources.runtimeAcceptance = &localRuntimeAcceptanceChecker{config: *config.localAcceptance}
-		checker = resources.runtimeAcceptance
-		acceptanceProfile = config.localAcceptance.acceptanceProfile()
-		candidateImage, model = config.localAcceptance.image, config.localAcceptance.model
-	} else {
-		checker, err = newRuntimeCertificationChecker(config.certification, nodeRuntimeCertificationVerifier{})
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	if err := checker.Check(ctx); err != nil {
-		return fail(err)
-	}
-	var runtimeProfile string
-	if err := pool.QueryRow(ctx, `
-		SELECT runtime_profile
-		FROM service_revisions
-		WHERE isolation_domain_id = $1
-		  AND service_id = $2
-		  AND id = $3
-		  AND state = 'published'
-	`, config.runtimeTarget().isolationDomainID, config.runtimeTarget().serviceID,
-		config.runtimeTarget().revisionID).Scan(&runtimeProfile); err != nil ||
-		runtimeProfile != reconcile.CodexAppServerRuntimeProfileV1 {
-		return fail(ErrRuntimeCertificationScopeMismatch)
-	}
-	resources.readiness = checker
-	resources.interactionExpiry, err = newInteractionExpiryOwner(ctx, repository, config.isolationDomainID, interactionExpiryInterval, interactionExpiryTimeout)
+	startup, err := resources.prepareGoverned(ctx, pool, repository, config)
 	if err != nil {
 		return fail(err)
 	}
-	readiness := governedWorkerReadiness{certification: checker, interactions: resources.interactionExpiry}
-	resources.readiness = readiness
-	policyWorkspace, err := openshell.OpenPolicyWorkspace(config.policyWorkspace)
-	if err != nil {
-		return fail(err)
-	}
-	resources.policyWorkspace = policyWorkspace
-	exportWorkspace, err := openshell.OpenExportWorkspace(config.exportWorkspace, config.maximumArtifactBytes)
-	if err != nil {
-		return fail(err)
-	}
-	resources.exportWorkspace = exportWorkspace
+	readiness := resources.readiness
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -563,8 +518,8 @@ func composeWorkerDriver(
 	openShellProvider := openshell.New(openshell.Config{
 		Binary:           config.openShellBinary,
 		ExpectedVersion:  governedOpenShellVersion,
-		PolicyWorkspace:  policyWorkspace,
-		ExportWorkspace:  exportWorkspace,
+		PolicyWorkspace:  resources.policyWorkspace,
+		ExportWorkspace:  resources.exportWorkspace,
 		StateStore:       executionStore,
 		ProviderProfiles: providerProfiles,
 	}, openshell.ExecRunner{})
@@ -583,8 +538,8 @@ func composeWorkerDriver(
 		return fail(err)
 	}
 	plans := governedExecutionPlanStore{
-		ExecutionPlanStore: executionStore, candidateImage: candidateImage,
-		acceptanceProfile: acceptanceProfile, readiness: readiness, target: config.runtimeTarget(),
+		ExecutionPlanStore: executionStore, candidateImage: startup.candidateImage,
+		acceptanceProfile: startup.acceptanceProfile, readiness: readiness, target: config.runtimeTarget(),
 		workspacePlanDigest: config.workspacePlanDigest,
 	}
 	var preparer *reconcile.InvocationWorkspacePreparer
@@ -653,7 +608,7 @@ func composeWorkerDriver(
 	runtimeDriver, err := reconcile.NewInvocationRuntimeDriver(
 		repository,
 		authorizer,
-		governedCodexRuntimeRequestBuilder{model: model, workspaceSource: config.sourceEnabled()},
+		governedCodexRuntimeRequestBuilder{model: startup.model, workspaceSource: config.sourceEnabled()},
 		executionStore,
 		provider,
 		governedCodexRuntimeAdapterFactory{},
