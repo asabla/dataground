@@ -1,6 +1,7 @@
 package openshell
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/asabla/dataground/internal/execution"
 	"github.com/asabla/dataground/internal/security/canaryprofile"
@@ -374,6 +376,26 @@ func (sources *CredentialEvidenceSources) open(
 		state.finishOpen(true)
 		return nil, err
 	}
+	open := func(ctx context.Context) (io.ReadCloser, error) { return state.openBoundSource(ctx, surface) }
+	var stream io.ReadCloser
+	var err error
+	if surface == "sandbox-logs" && state.provider.expected == canaryprofile.Release0114 {
+		stream, err = awaitSandboxLogs(ctx, open, 500*time.Millisecond)
+	} else {
+		stream, err = open(ctx)
+	}
+	if err != nil {
+		state.finishOpen(true)
+		return nil, ErrCredentialEvidenceSource
+	}
+	return &credentialEvidenceStream{
+		source:       stream,
+		state:        state,
+		requireBytes: state.provider.qualificationCLI() && surface == "sandbox-logs",
+	}, nil
+}
+
+func (state *credentialEvidenceSourceState) openBoundSource(ctx context.Context, surface string) (io.ReadCloser, error) {
 	entry, gateway, err := state.provider.lookupExecution(
 		ctx,
 		execution.ExecutionRef{
@@ -390,14 +412,12 @@ func (sources *CredentialEvidenceSources) open(
 		gateway.Gateway.ID != state.target.gatewayID ||
 		gateway.Endpoint != state.target.endpoint ||
 		state.provider.binary != state.target.binary {
-		state.finishOpen(true)
 		return nil, ErrCredentialEvidenceSource
 	}
 
 	qualification := state.provider.qualificationCLI()
 	if qualification {
 		if _, err := state.provider.getWorkspaceSandbox(ctx, gateway.Endpoint, entry, true); err != nil {
-			state.finishOpen(true)
 			return nil, ErrCredentialEvidenceSource
 		}
 	}
@@ -408,14 +428,48 @@ func (sources *CredentialEvidenceSources) open(
 		if !isNilEvidenceValue(stream) {
 			_ = stream.Close()
 		}
-		state.finishOpen(true)
 		return nil, ErrCredentialEvidenceSource
 	}
-	return &credentialEvidenceStream{
-		source:       stream,
-		state:        state,
-		requireBytes: qualification && surface == "sandbox-logs",
-	}, nil
+
+	return stream, nil
+}
+
+type readyLogStream struct {
+	io.Reader
+	source io.Closer
+	cancel context.CancelFunc
+}
+
+func (stream *readyLogStream) Close() error {
+	defer stream.cancel()
+	return stream.source.Close()
+}
+
+// A ready sandbox can precede the gateway's first retained log batch. Retry
+// only successful, completely empty reads. Revalidate the execution each time
+// and preserve every byte of the first nonempty stream for the scanner.
+func awaitSandboxLogs(ctx context.Context, open func(context.Context) (io.ReadCloser, error), interval time.Duration) (io.ReadCloser, error) {
+	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+	for wait.Err() == nil {
+		stream, err := open(wait)
+		if err != nil {
+			break
+		}
+		reader := bufio.NewReader(stream)
+		_, err = reader.Peek(1)
+		if err == nil {
+			return &readyLogStream{Reader: reader, source: stream, cancel: cancel}, nil
+		}
+		if closeErr := stream.Close(); err != io.EOF || closeErr != nil {
+			break
+		}
+		select {
+		case <-wait.Done():
+		case <-time.After(interval):
+		}
+	}
+	cancel()
+	return nil, ErrCredentialEvidenceSource
 }
 
 func credentialEvidenceArgs(sandboxName, surface string, qualification bool) []string {

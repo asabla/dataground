@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { representativeEvidence } from "./check-openshell-credential-evidence.mjs";
 import { fixture, imageRepository, scope } from "./codex-candidate-fixture.mjs";
 import { canonicalJSON, prepareAcceptance, verifyAcceptance } from "./local-runtime-acceptance.mjs";
+import { candidateReport, checkPublication } from "./openshell-0114-collect.mjs";
 import { qualificationContract } from "./openshell-qualification.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -1759,4 +1762,40 @@ test("v5 offline image proof rejects a fixture layer or different helper revisio
     bindReleaseEvidence(f);
     assert.throws(() => verifyWorkspaceFixture(f), /configuration/);
   }
+});
+
+test("collector resolves the exact signed configuration before publishing a canonical scan", (t) => {
+  const f = releaseInputs();
+  const directory = mkdtempSync(join(tmpdir(), "synthetic-0114-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const [key, name] of Object.entries({
+    manifest: "manifest.json",
+    imageConfig: "image-config.json",
+    bundle: "bundle.jsonl",
+    trustedRoot: "trusted-root.jsonl",
+  })) {
+    writeFileSync(join(directory, name), f.artifacts[key], { mode: 0o600 });
+  }
+  const verify = () =>
+    checkPublication(f.statement.publication, directory, f.trust.trustedRootSHA256, f.run);
+  const imageId = verify();
+  assert.equal(imageId, f.statement.localImageId);
+  const local = structuredClone(f.scan);
+  local.schemaVersion = "dataground.dev.openshell-0114-local-scan/v1";
+  delete local.profileSHA256;
+  delete local.sourceRevision;
+  local.collection.profile.sandboxImage = imageId;
+  const bind = () => candidateReport(local, f.statement.publication, imageId);
+  assert.deepEqual(bind(), f.artifacts.credentialScan);
+  assert.throws(() => candidateReport(f.scan, f.statement.publication, imageId));
+  assert.throws(() =>
+    candidateReport(local, f.statement.publication, f.statement.publication.digest),
+  );
+  local.collection.checks[0].inspectedBytes = 0;
+  assert.throws(bind);
+  f.f.image.Id = `sha256:${"5".repeat(64)}`;
+  assert.throws(verify, /identity/);
+  f.f.image.Id = imageId;
+  f.f.jobs.jobs[0].steps[0].conclusion = "skipped";
+  assert.throws(verify, /steps/);
 });
