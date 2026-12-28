@@ -1,0 +1,157 @@
+name: OpenShell 0.1.14 published candidate scan
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/openshell-0114-publication.yml
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/openshell-0114-publication.yml
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    # Review these pins together. Neither a tag nor the latest successful run
+    # identifies the source whose collector must produce the observation.
+    env:
+      SOURCE_COMMIT: 31d9847789cb15bb74ad0e7cdde0c166fc8ad087
+      PUBLICATION_RUN: "52361860142"
+      PUBLICATION_ATTEMPT: "1"
+      MANIFEST_DIGEST: sha256:6c0d2cf8b8b1e216e803a130689ccd69ed9cd4dd0728c4c903c9fbd59784b86e
+    steps:
+      - name: Check out the exact published source
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: .go-version
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 11.15.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify the two release CLIs
+        run: |
+          umask 077
+          root="$RUNNER_TEMP/scan"
+          mkdir -m 0700 "$root" "$root/bin" "$root/evidence" "$root/work"
+          cd "$root"
+          curl -fsSL --retry 3 --proto '=https' -o gh.tar.gz \
+            https://github.com/cli/cli/releases/download/v2.98.0/gh_2.98.0_linux_amd64.tar.gz
+          echo '3b8ac6b30336802fc1a858d7c084e11cdf24ac1a761ca90b68022d7d729208de  gh.tar.gz' | sha256sum -c -
+          tar -xzf gh.tar.gz --strip-components=1 gh_2.98.0_linux_amd64/bin/gh
+          curl -fsSL --retry 3 --proto '=https' -o cli.tar.gz \
+            https://github.com/ai-openshell/openshell/releases/download/v0.1.14/openshell-x86_64-unknown-linux-musl.tar.gz
+          echo '227cdf8cc2f02441002e8a4d5a85292acc2ee2dc83446233e6f14f57f64dbfbb  cli.tar.gz' | sha256sum -c -
+          tar -xzf cli.tar.gz -C bin openshell
+          echo "$root/bin" >> "$GITHUB_PATH"
+
+      - name: Acquire authenticated roots separately from the publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          cd "$RUNNER_TEMP/scan/evidence"
+          gh attestation trusted-root > trusted-root.jsonl
+          printf 'ROOT_SHA256=%s\n' "$(sha256sum trusted-root.jsonl | cut -d ' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Download the signed manifest, raw configuration and bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          cd "$RUNNER_TEMP/scan/evidence"
+          image=asabla/dataground-codex-candidate
+          docker buildx imagetools inspect --raw "ghcr.io/$image@$MANIFEST_DIGEST" > manifest.json
+          printf '%s  manifest.json\n' "${MANIFEST_DIGEST#sha256:}" | sha256sum -c -
+          config=$(jq -er '.config.digest | select(test("^sha256:[0-9a-f]{64}$"))' manifest.json)
+          token=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$image:pull" | jq -er .token)
+          printf 'Authorization: Bearer %s\n' "$token" | curl -fsSL --proto '=https' --header @- \
+            --max-filesize 1048576 "https://ghcr.io/v2/$image/blobs/$config" > image-config.json
+          printf '%s  image-config.json\n' "${config#sha256:}" | sha256sum -c -
+          # Upstream errors can include temporary signed download URLs.
+          if ! gh attestation download manifest.json --repo asabla/dataground 2>/dev/null; then
+            echo "Could not acquire the manifest's GitHub attestation."
+            exit 1
+          fi
+          mv "$MANIFEST_DIGEST.jsonl" bundle.jsonl
+          chmod 0600 bundle.jsonl
+
+      - name: Verify the publication before provisioning
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import { checkPublication } from './scripts/openshell-0114-collect.mjs';
+          const env = process.env;
+          checkPublication({
+            digest: env.MANIFEST_DIGEST, sourceCommit: env.SOURCE_COMMIT,
+            runId: env.PUBLICATION_RUN, runAttempt: env.PUBLICATION_ATTEMPT, architecture: 'amd64',
+          }, env.RUNNER_TEMP + '/scan/evidence', env.ROOT_SHA256);
+          JS
+
+      - name: Build and verify the external Docker driver and sandbox executable
+        run: bash scripts/openshell-0114-qualification-tools.sh "$RUNNER_TEMP/scan/tools"
+
+      - name: Scan the signed image with a generated canary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          root="$RUNNER_TEMP/scan"
+          go run ./cmd/dataground-openshell-0114 \
+            --digest "$MANIFEST_DIGEST" --source-commit "$SOURCE_COMMIT" \
+            --run-id "$PUBLICATION_RUN" --run-attempt "$PUBLICATION_ATTEMPT" \
+            --trusted-root-sha256 "$ROOT_SHA256" --evidence-directory "$root/evidence" \
+            --workspace-root "$root/work" --openshell-binary "$root/bin/openshell" \
+            --qualification-tools "$root/tools/usr/local/libexec"
+          cd "$root/evidence"
+          test "$(stat --format '%u:%a' credential-scan.json)" = "$(id -u):600"
+          test ! -e diagnostic.json
+          inspected=$(jq -er '[.collection.checks[].inspectedBytes] | add' credential-scan.json)
+          {
+            echo "Seven synthetic checks inspected $inspected bytes with zero matches. Cleanup confirmed."
+            echo "Source $SOURCE_COMMIT, publication $PUBLICATION_RUN, attempt $PUBLICATION_ATTEMPT."
+            echo '```'
+            sha256sum manifest.json image-config.json bundle.jsonl trusted-root.jsonl credential-scan.json
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Discard private inputs and check for retained resources
+        if: always()
+        run: |
+          rm -rf -- "${RUNNER_TEMP:?}/scan/evidence"
+          for label in com.docker.compose.project openshell.sandbox_namespace; do
+            containers=$(docker ps --all --filter "label=$label" --format "{{.Label \"$label\"}}")
+            volumes=$(docker volume ls --filter "label=$label" --format "{{.Label \"$label\"}}")
+            if grep -Eq '^dg_canary_|^dg-canary-' <<< "$containers"$'\n'"$volumes"; then
+              echo "Candidate Docker resources remain."
+              exit 1
+            fi
+          done

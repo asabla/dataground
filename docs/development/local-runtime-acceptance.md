@@ -190,6 +190,15 @@ The amd64 native compatibility job runs the same scanner on the unmodified
 local candidate. Its local image ID and test output cannot supply a published
 image receipt.
 
+To repeat the synthetic check on the published image, dispatch the
+[published candidate scan](../../.github/workflows/openshell-0114-publication.yml)
+from `main`. Review the source revision, manifest digest, run and attempt together
+when changing candidates. The workflow checks out that exact revision and
+uses its collector. It fetches authenticated Sigstore roots separately from
+the image proof. The public job summary retains only the publication identity,
+aggregate result and file hashes. The runner discards the private files.
+A reviewer preparing v5 must still collect fresh evidence locally.
+
 ### Collect a v9 diagnostic
 
 The default command above only scans. For an explicitly authorized local
