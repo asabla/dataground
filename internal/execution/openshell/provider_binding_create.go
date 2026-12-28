@@ -167,13 +167,6 @@ func credentialEvidenceProviderKeys() [4]string {
 	return [4]string{"access_token", "refresh_token", "account_id", "id_token"}
 }
 
-func validCreatedCredentialProvider(
-	binding providerBindingView,
-	expected [4]string,
-) bool {
-	return matchesCreatedCredentialProvider(binding, "codex", expected[:])
-}
-
 func matchesCreatedCredentialProvider(binding providerBindingView, profileType string, expected []string) bool {
 	if binding.ID == "" ||
 		binding.Name == "" ||
@@ -221,8 +214,8 @@ func isNilCredentialProviderRunner(runner CredentialProviderRunner) bool {
 	}
 }
 
-// ExecCredentialProviderRunner gives the OpenShell CLI only the four canary
-// values it must resolve. It does not inherit the harness environment.
+// ExecCredentialProviderRunner gives the CLI only the selected credentials.
+// It does not inherit the harness environment.
 type ExecCredentialProviderRunner struct{}
 
 func (ExecCredentialProviderRunner) RunWithCredentials(

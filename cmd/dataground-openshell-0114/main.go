@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/asabla/dataground/internal/execution/runtimeevidence"
 	"github.com/asabla/dataground/internal/security/canarylauncher"
 )
 
@@ -30,12 +32,27 @@ type publication struct {
 	Architecture string `json:"architecture"`
 }
 
+type diagnosticOptions struct {
+	enabled     bool
+	model       string
+	credentials string
+}
+
+func (d diagnosticOptions) valid() bool {
+	if !d.enabled {
+		return d.model == "" && d.credentials == ""
+	}
+	return os.Getenv("CI") == "" && os.Getenv("GITHUB_ACTIONS") == "" && filepath.IsAbs(d.credentials) && filepath.Clean(d.credentials) == d.credentials && regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").MatchString(d.model)
+}
+
 type request struct {
-	Publication publication                   `json:"publication"`
-	Directory   string                        `json:"directory"`
-	TrustedRoot string                        `json:"trustedRootSHA256"`
-	ImageID     string                        `json:"imageId,omitempty"`
-	Observation *canarylauncher.CandidateScan `json:"observation,omitempty"`
+	Diagnostic  *runtimeevidence.LocalDiagnosticResult `json:"diagnostic,omitempty"`
+	Model       string                                 `json:"model,omitempty"`
+	Publication publication                            `json:"publication"`
+	Directory   string                                 `json:"directory"`
+	TrustedRoot string                                 `json:"trustedRootSHA256"`
+	ImageID     string                                 `json:"imageId,omitempty"`
+	Observation *canarylauncher.CandidateScan          `json:"observation,omitempty"`
 }
 
 var errCollect = errors.New("0.1.14 evidence collection failed")
@@ -43,6 +60,10 @@ var imageID = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 
 func main() {
 	var input request
+	var diagnostic diagnosticOptions
+	flag.BoolVar(&diagnostic.enabled, "local-diagnostic", false, "after scanning, run billable local model cases and consume the supplied private bundle")
+	flag.StringVar(&diagnostic.model, "model", "", "explicit local diagnostic model")
+	flag.StringVar(&diagnostic.credentials, "credential-directory", "", "fresh private access_token and account_id directory")
 	var config canarylauncher.Config
 	var tools string
 	config.RepositoryRoot = "."
@@ -59,14 +80,14 @@ func main() {
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if flag.NArg() != 0 || collect(ctx, input, config, tools) != nil {
+	if flag.NArg() != 0 || collect(ctx, input, config, tools, diagnostic) != nil {
 		fmt.Fprintln(os.Stderr, errCollect)
 		os.Exit(1)
 	}
 }
 
-func collect(ctx context.Context, input request, config canarylauncher.Config, tools string) error {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || tools == "" || config.WorkspaceRoot == "" || !filepath.IsAbs(input.Directory) || filepath.Clean(input.Directory) != input.Directory {
+func collect(ctx context.Context, input request, config canarylauncher.Config, tools string, diagnostic diagnosticOptions) error {
+	if !diagnostic.valid() || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || tools == "" || config.WorkspaceRoot == "" || !filepath.IsAbs(input.Directory) || filepath.Clean(input.Directory) != input.Directory {
 		return errCollect
 	}
 	info, err := os.Lstat(input.Directory)
@@ -80,6 +101,11 @@ func collect(ctx context.Context, input request, config canarylauncher.Config, t
 	defer root.Close()
 	if _, err := root.Lstat("credential-scan.json"); !errors.Is(err, os.ErrNotExist) {
 		return errCollect
+	}
+	if diagnostic.enabled {
+		if _, err := root.Lstat("diagnostic.json"); !errors.Is(err, os.ErrNotExist) {
+			return errCollect
+		}
 	}
 	id, err := verify(ctx, input)
 	if err != nil || !imageID.Match(id) {
@@ -95,7 +121,23 @@ func collect(ctx context.Context, input request, config canarylauncher.Config, t
 	if err != nil || ctx.Err() != nil {
 		return errCollect
 	}
-	return store(root, "credential-scan.json", data)
+	if err := store(root, "credential-scan.json", data); err != nil || !diagnostic.enabled {
+		return err
+	}
+	result, err := runtimeevidence.LaunchReleaseDiagnostic(ctx, runtimeevidence.ReleaseDiagnosticConfig{
+		Launcher: config, Tools: tools, Model: diagnostic.model, CredentialDirectory: diagnostic.credentials,
+		SourceCommit: input.Publication.Source, Scan: scan, ScanSHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
+	})
+	if err != nil {
+		return errCollect
+	}
+	input.Diagnostic = &result
+	input.Model = diagnostic.model
+	verified, err := verify(ctx, input)
+	if err != nil || ctx.Err() != nil {
+		return errCollect
+	}
+	return store(root, "diagnostic.json", verified)
 }
 
 // The helper verifies the signed raw configuration and the exact completed

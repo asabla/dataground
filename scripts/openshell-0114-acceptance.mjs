@@ -56,23 +56,45 @@ function checkReleaseProfile() {
 // A stock scan cannot attest the experimental image. The distinct report
 // names the exact signed publication and precedes the owned runtime run.
 export function checkReleaseEvidence(statement, trust, diagnostic, scan, expires) {
-  const { profile, gateway } = checkReleaseProfile();
+  const { profile } = checkReleaseProfile();
   if (
     statement.profile !== profile.profile ||
     statement.publication.sourceCommit !== statement.sourceRevision ||
     trust.profileSHA256 !== releaseProfileSHA256 ||
-    trust.credentialScanSHA256 !== statement.credentialScanSHA256 ||
+    trust.credentialScanSHA256 !== statement.credentialScanSHA256
+  )
+    throw new Error("OpenShell 0.1.14 trust or diagnostic mismatch.");
+  checkCollectedDiagnostic(
+    diagnostic,
+    scan,
+    statement.publication,
+    statement.localImageId,
+    statement.credentialScanSHA256,
+    expires,
+  );
+}
+
+export function checkCollectedDiagnostic(
+  diagnostic,
+  scan,
+  publication,
+  imageId,
+  scanSHA256,
+  expires,
+) {
+  const { profile, gateway } = checkReleaseProfile();
+  if (
     diagnostic.profileSHA256 !== releaseProfileSHA256 ||
-    diagnostic.credentialScanSHA256 !== statement.credentialScanSHA256 ||
+    diagnostic.credentialScanSHA256 !== scanSHA256 ||
     checkReleaseCases(diagnostic, profile.requiredChecks).length ||
-    diagnostic.run.sourceCommit !== statement.sourceRevision
+    diagnostic.run.sourceCommit !== publication.sourceCommit
   )
     throw new Error("OpenShell 0.1.14 trust or diagnostic mismatch.");
   const rendered = gateway.toString("utf8").replaceAll("__RUN_ID__", diagnostic.run.id);
   if (
     !isDeepStrictEqual(diagnostic.profile, {
       ...profile.topology,
-      sandboxImage: statement.localImageId,
+      sandboxImage: imageId,
       renderedGatewaySHA256: hash(rendered),
       runtimePolicySHA256: profile.runtimePolicySHA256,
       runtimeSchemaCanonicalSHA256: profile.runtimeSchemaCanonicalSHA256,
@@ -80,7 +102,7 @@ export function checkReleaseEvidence(statement, trust, diagnostic, scan, expires
   )
     throw new Error("OpenShell 0.1.14 runtime profile mismatch.");
 
-  checkCandidateScan(scan, statement.publication);
+  checkCandidateScan(scan, publication);
   const { run } = scan.collection;
   if (
     run.id === diagnostic.run.id ||

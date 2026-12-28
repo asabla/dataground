@@ -90,6 +90,11 @@ mv "$root/output/usr/local/libexec" "$root/tools/"
 DATAGROUND_TEST_0114_SCAN_IMAGE="$image" DATAGROUND_TEST_0114_TOOLS="$root/tools/libexec" \
   DATAGROUND_TEST_OPENSHELL_BINARY="$root/openshell" DATAGROUND_TEST_RUNTIME_TOPOLOGY_ROOT="$PWD" \
   go test ./internal/security/canarylauncher -run '^TestReleaseCandidateScan$' -count=1 -timeout=12m -v
+# Exercise the diagnostic through workspace preparation using a synthetic
+# bundle. The test substitutes a hard stop at the model harness boundary.
+DATAGROUND_TEST_0114_SETUP_IMAGE="$image" DATAGROUND_TEST_0114_TOOLS="$root/tools/libexec" \
+  DATAGROUND_TEST_OPENSHELL_BINARY="$root/openshell" DATAGROUND_TEST_RUNTIME_TOPOLOGY_ROOT="$PWD" \
+  go test ./internal/execution/runtimeevidence -run '^TestReleaseDiagnosticSetup$' -count=1 -timeout=10m -v
 cp "$topology/docker-compose.yml" "$root/"
 sed "s/__RUN_ID__/$run_id/g" "$topology/gateway.toml" >"$root/gateway.toml"
 node --input-type=module -e 'import { ensureLocalGatewayJWT } from "./scripts/openshell-local.mjs"; ensureLocalGatewayJWT(process.argv[1])' "$root"

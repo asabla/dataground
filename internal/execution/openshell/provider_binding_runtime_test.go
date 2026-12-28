@@ -168,3 +168,42 @@ func runtimeCredentialsCleared(value []byte) bool {
 	}
 	return true
 }
+
+func TestWorkspaceRuntimeProviderUsesOnlyRunBoundBridgeKeys(t *testing.T) {
+	request := testRuntimeConformanceProviderRequest()
+	request.GatewayID = "dg-runtime-gateway-0123456789abcdef0123456789abcdef"
+	runner := &scriptedRunner{results: []scriptedResult{
+		{result: CommandResult{Stdout: []byte("openshell 0.1.14")}},
+		{result: CommandResult{Stdout: []byte(`{"providers":[],"next_page_token":""}`)}},
+		{result: CommandResult{Stdout: []byte(`{"providers":[{"id":"test","name":"dg-runtime-provider-0123456789abcdef0123456789abcdef","type":"dataground-codex-chatgpt","credential_keys":["OPENAI_API_KEY","CHATGPT_ACCOUNT_ID"],"resource_version":7,"workspace":"default"}],"next_page_token":""}`)}},
+	}}
+	credentials := &scriptedCredentialProviderRunner{}
+	provider := New(Config{ExpectedVersion: WorkspaceCLIVersion, CredentialProviderRunner: credentials}, runner)
+	if _, err := provider.RegisterGateway(t.Context(), execution.GatewayRegistration{ID: request.GatewayID, IsolationDomainID: request.IsolationDomainID, Endpoint: "http://127.0.0.1:8080", Driver: "docker"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.CreateRuntimeConformanceProvider(t.Context(), request); err == nil {
+		t.Fatal("surplus credentials accepted")
+	}
+	request.Credentials.RefreshToken = nil
+	request.Credentials.IDToken = nil
+	wrong := request
+	wrong.GatewayID = "other"
+	if _, err := provider.CreateRuntimeConformanceProvider(t.Context(), wrong); err == nil || len(runner.calls) != 0 {
+		t.Fatal("wrong gateway reached CLI")
+	}
+	if _, err := provider.CreateRuntimeConformanceProvider(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	if len(credentials.observed) != 2 || string(credentials.observed["OPENAI_API_KEY"]) != "access-value" || string(credentials.observed["CHATGPT_ACCOUNT_ID"]) != "account-value" {
+		t.Fatal("incorrect credential scope")
+	}
+	if !slices.Equal(credentials.args, []string{"--gateway-endpoint", "http://127.0.0.1:8080", "--workspace", "default", "provider", "create", "--name", request.Name, "--type", "dataground-codex-chatgpt", "--credential", "CHATGPT_ACCOUNT_ID", "--credential", "OPENAI_API_KEY"}) {
+		t.Fatal("unexpected bridge command")
+	}
+	for _, value := range credentials.retained {
+		if !runtimeCredentialsCleared(value) {
+			t.Fatal("credential retained")
+		}
+	}
+}

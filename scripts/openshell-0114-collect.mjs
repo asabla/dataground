@@ -1,11 +1,16 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
-import { verifyOfflineAttestation } from "./check-codex-candidate-attestation.mjs";
+import {
+  readPrivateSnapshot,
+  verifyOfflineAttestation,
+} from "./check-codex-candidate-attestation.mjs";
 import { verifyPublication } from "./check-codex-candidate-publication.mjs";
 import { canonicalJSON } from "./local-runtime-acceptance.mjs";
 import {
   checkCandidateScan,
+  checkCollectedDiagnostic,
   checkPulledSupervisor,
   releaseProfileSHA256,
 } from "./openshell-0114-acceptance.mjs";
@@ -62,11 +67,26 @@ export function candidateReport(observation, publication, imageId) {
   return canonicalJSON(report);
 }
 
+export function diagnosticReport(
+  diagnostic,
+  scanBytes,
+  publication,
+  imageId,
+  model,
+  now = Date.now(),
+) {
+  const scan = JSON.parse(scanBytes);
+  const digest = createHash("sha256").update(scanBytes).digest("hex");
+  checkCollectedDiagnostic(diagnostic, scan, publication, imageId, digest, now);
+  if (diagnostic.run.model !== model || Date.parse(diagnostic.run.finishedAt) > now)
+    throw new Error("Unexpected model or diagnostic window.");
+  return canonicalJSON(diagnostic);
+}
+
 if (import.meta.main) {
   try {
-    const { publication, directory, trustedRootSHA256, observation, imageId } = JSON.parse(
-      readFileSync(0, "utf8"),
-    );
+    const { publication, directory, trustedRootSHA256, observation, imageId, diagnostic, model } =
+      JSON.parse(readFileSync(0, "utf8"));
     const git = (...args) =>
       execFileSync("git", args, { encoding: "utf8", timeout: 10000, maxBuffer: 1 << 20 });
     if (
@@ -78,7 +98,13 @@ if (import.meta.main) {
     if (observation === undefined) process.stdout.write(verified);
     else {
       if (imageId !== verified) throw new Error("Image changed during scan.");
-      process.stdout.write(candidateReport(observation, publication, verified));
+      const scan = candidateReport(observation, publication, verified);
+      if (diagnostic === undefined) process.stdout.write(scan);
+      else {
+        if (!readPrivateSnapshot(join(directory, "credential-scan.json"), 64 << 10).equals(scan))
+          throw new Error("Scan changed during diagnosis.");
+        process.stdout.write(diagnosticReport(diagnostic, scan, publication, verified, model));
+      }
     }
   } catch {
     console.error("OpenShell publication or scan verification failed.");

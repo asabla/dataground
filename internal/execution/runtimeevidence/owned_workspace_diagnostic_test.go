@@ -296,15 +296,18 @@ func TestOwnedDiagnosticEvidenceRejectsScopeWindowAndReceiptSubstitution(t *test
 	}
 }
 
-func TestOwnedDiagnosticSerializationBindsExportToArtifactCase(t *testing.T) {
+func syntheticOwnedDiagnostic(t *testing.T, release bool) Result {
+	t.Helper()
 	baseTime := time.Date(2026, time.October, 29, 12, 0, 0, 0, time.UTC)
 	config := testConfig(&caseRunner{base: baseTime}, successfulCleanup)
 	config.Provenance.WorkflowRunID = 0
 	config.diagnosticModel = "selected-model"
 	config.candidateImage = "sha256:" + strings.Repeat("a", 64)
 	config.policyProfile = RosettaRuntimePolicyProfile
-	config.supervisorCandidateImage = "sha256:" + strings.Repeat("b", 64)
-	config.candidateGatewaySHA256 = strings.Repeat("c", 64)
+	if !release {
+		config.supervisorCandidateImage = "sha256:" + strings.Repeat("b", 64)
+		config.candidateGatewaySHA256 = strings.Repeat("c", 64)
+	}
 	run, err := newEvidenceRun(config, clock(baseTime, baseTime.Add(time.Minute)))
 	if err != nil {
 		t.Fatal(err)
@@ -325,6 +328,12 @@ func TestOwnedDiagnosticSerializationBindsExportToArtifactCase(t *testing.T) {
 		}
 	}
 	result.workspaceExport = &proof
+	return result
+}
+
+func TestOwnedDiagnosticSerializationBindsExportToArtifactCase(t *testing.T) {
+	result := syntheticOwnedDiagnostic(t, false)
+	proof := *result.workspaceExport
 	data, err := json.Marshal(LocalDiagnosticResult{result: result})
 	if err != nil || !strings.Contains(string(data), ownedWorkspaceDiagnosticSchema) {
 		t.Fatalf("owned evidence missing: %v", err)

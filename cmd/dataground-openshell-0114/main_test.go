@@ -34,3 +34,21 @@ func TestPrivateEvidenceIsBoundedAndNeverReplaced(t *testing.T) {
 		t.Fatal("unbounded verifier output")
 	}
 }
+
+func TestModelCasesRequireExplicitLocalOptIn(t *testing.T) {
+	t.Setenv("CI", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	for _, d := range []diagnosticOptions{{enabled: true}, {credentials: "/tmp/input", model: "model"}, {enabled: true, credentials: "relative", model: "model"}, {enabled: true, credentials: "/tmp/input"}} {
+		if d.valid() {
+			t.Fatal("incomplete diagnostic selection")
+		}
+	}
+	d := diagnosticOptions{enabled: true, credentials: "/tmp/input", model: "model"}
+	if !d.valid() {
+		t.Fatal("local selection failed")
+	}
+	t.Setenv("CI", "true")
+	if d.valid() || !(diagnosticOptions{}).valid() {
+		t.Fatal("CI model gate")
+	}
+}

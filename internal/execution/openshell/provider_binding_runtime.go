@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/asabla/dataground/internal/execution"
 )
@@ -31,10 +32,10 @@ func (provider *Provider) createCodexProvider(ctx context.Context, request execu
 	if provider == nil ||
 		ctx == nil ||
 		isNilCredentialProviderRunner(provider.credentialProvider) ||
-		provider.expected != credentialEvidenceOpenShellVersion ||
+		!provider.validCodexSelection(request.Name, request.GatewayID) ||
 		request.IsolationDomainID == "" ||
 		request.GatewayID == "" ||
-		!validRuntimeConformanceCredentials(request.Credentials) {
+		!validRuntimeConformanceCredentials(request.Credentials, provider.expected == WorkspaceCLIVersion) {
 		return execution.ProviderBinding{}, execution.ErrStateConflict
 	}
 	if err := ctx.Err(); err != nil {
@@ -65,9 +66,9 @@ func (provider *Provider) createCodexProvider(ctx context.Context, request execu
 		return execution.ProviderBinding{}, ErrProviderFailure
 	}
 
-	credentials := runtimeConformanceCredentialMap(request.Credentials)
+	profile, keys := provider.codexProfile()
+	credentials := runtimeConformanceCredentialMap(request.Credentials, provider.expected == WorkspaceCLIVersion)
 	defer clearRuntimeConformanceCredentialMap(credentials)
-	keys := runtimeConformanceProviderKeys()
 	args := provider.gatewayArgs(
 		gateway.Endpoint,
 		"provider",
@@ -75,7 +76,7 @@ func (provider *Provider) createCodexProvider(ctx context.Context, request execu
 		"--name",
 		request.Name,
 		"--type",
-		"codex",
+		profile,
 	)
 	for _, key := range keys {
 		args = append(args, "--credential", key)
@@ -122,7 +123,7 @@ func (provider *Provider) observeCodexProvider(ctx context.Context, ref executio
 	if provider == nil ||
 		ctx == nil ||
 		ref.IsolationDomainID == "" ||
-		ref.GatewayID == "" {
+		ref.GatewayID == "" || !provider.validCodexSelection(ref.Name, ref.GatewayID) {
 		return execution.ProviderBindingObservation{}, execution.ErrStateConflict
 	}
 	binding, exists, observedAt, err := provider.observeProviderBindingName(
@@ -142,7 +143,8 @@ func (provider *Provider) observeCodexProvider(ctx context.Context, ref executio
 			ObservedAt:        observedAt,
 		}, nil
 	}
-	if !validCreatedCredentialProvider(binding, runtimeConformanceProviderKeys()) {
+	profile, keys := provider.codexProfile()
+	if !matchesCreatedCredentialProvider(binding, profile, keys) {
 		return execution.ProviderBindingObservation{}, execution.ErrStateConflict
 	}
 	return execution.ProviderBindingObservation{
@@ -156,16 +158,34 @@ func (provider *Provider) observeCodexProvider(ctx context.Context, ref executio
 	}, nil
 }
 
+// The workspace CLI uses the imported OAuth bridge only on the dedicated
+// run-derived diagnostic gateway. The fixed development binding stays legacy.
+func (provider *Provider) validCodexSelection(name, gateway string) bool {
+	return provider.expected == credentialEvidenceOpenShellVersion ||
+		(provider.expected == WorkspaceCLIVersion && runtimeConformanceProviderNamePattern.MatchString(name) &&
+			gateway == "dg-runtime-gateway-"+strings.TrimPrefix(name, "dg-runtime-provider-"))
+}
+
+func (provider *Provider) codexProfile() (string, []string) {
+	if provider.expected == WorkspaceCLIVersion {
+		return "dataground-codex-chatgpt", []string{"CHATGPT_ACCOUNT_ID", "OPENAI_API_KEY"}
+	}
+	keys := runtimeConformanceProviderKeys()
+	return "codex", keys[:]
+}
+
 func runtimeConformanceProviderKeys() [4]string {
 	return [4]string{"access_token", "refresh_token", "account_id", "id_token"}
 }
 
-func validRuntimeConformanceCredentials(credentials execution.RuntimeConformanceCredentials) bool {
-	values := [...][]byte{
-		credentials.AccessToken,
-		credentials.RefreshToken,
-		credentials.AccountID,
-		credentials.IDToken,
+func validRuntimeConformanceCredentials(credentials execution.RuntimeConformanceCredentials, release bool) bool {
+	values := [][]byte{credentials.AccessToken, credentials.AccountID}
+	if release {
+		if credentials.RefreshToken != nil || credentials.IDToken != nil {
+			return false
+		}
+	} else {
+		values = append(values, credentials.RefreshToken, credentials.IDToken)
 	}
 	for _, value := range values {
 		if len(value) == 0 || len(value) > runtimeConformanceCredentialMaxBytes {
@@ -175,9 +195,10 @@ func validRuntimeConformanceCredentials(credentials execution.RuntimeConformance
 	return true
 }
 
-func runtimeConformanceCredentialMap(
-	credentials execution.RuntimeConformanceCredentials,
-) map[string][]byte {
+func runtimeConformanceCredentialMap(credentials execution.RuntimeConformanceCredentials, release bool) map[string][]byte {
+	if release {
+		return map[string][]byte{"OPENAI_API_KEY": slices.Clone(credentials.AccessToken), "CHATGPT_ACCOUNT_ID": slices.Clone(credentials.AccountID)}
+	}
 	return map[string][]byte{
 		"access_token":  slices.Clone(credentials.AccessToken),
 		"refresh_token": slices.Clone(credentials.RefreshToken),

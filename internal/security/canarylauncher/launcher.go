@@ -189,10 +189,10 @@ func run(ctx context.Context, config Config, diagnosticImage string) (canaryevid
 	}
 	var namespace string
 	if config.qualification != nil {
-		if bytes.Count(gatewayContent, []byte(canaryprofile.QualificationGatewayToken)) != 2 || !qualificationPortsAvailable() {
+		gatewayContent, err = renderQualificationGateway(gatewayContent, runID)
+		if err != nil || !qualificationPortsAvailable() {
 			return canaryevidence.Result{}, launchError(ctx, FailureStageGateway)
 		}
-		gatewayContent = bytes.ReplaceAll(gatewayContent, []byte(canaryprofile.QualificationGatewayToken), []byte(runID))
 		namespace = names.Workspace
 	}
 

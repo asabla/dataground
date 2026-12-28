@@ -30,6 +30,7 @@ type RuntimeProviderPort interface {
 }
 
 type RuntimeProviderConfig struct {
+	release0114 bool
 	RunID       string
 	Credentials execution.RuntimeConformanceCredentials
 	Provider    RuntimeProviderPort
@@ -63,7 +64,7 @@ type runtimeProviderState struct {
 func NewRuntimeProvider(config RuntimeProviderConfig) (*RuntimeProvider, error) {
 	if !runIDPattern.MatchString(config.RunID) ||
 		isNilHarnessPort(config.Provider) ||
-		!validRuntimeProviderCredentials(config.Credentials) {
+		!validProviderBundle(config.Credentials, config.release0114) {
 		return nil, ErrRuntimeProviderConfiguration
 	}
 	resources := namesForRun(config.RunID)
@@ -263,11 +264,17 @@ func (state *runtimeProviderState) cleanupBinding(
 }
 
 func validRuntimeProviderCredentials(credentials execution.RuntimeConformanceCredentials) bool {
-	values := [...][]byte{
-		credentials.AccessToken,
-		credentials.RefreshToken,
-		credentials.AccountID,
-		credentials.IDToken,
+	return validProviderBundle(credentials, false)
+}
+
+func validProviderBundle(credentials execution.RuntimeConformanceCredentials, release0114 bool) bool {
+	values := [][]byte{credentials.AccessToken, credentials.AccountID}
+	if release0114 {
+		if credentials.RefreshToken != nil || credentials.IDToken != nil {
+			return false
+		}
+	} else {
+		values = append(values, credentials.RefreshToken, credentials.IDToken)
 	}
 	for _, value := range values {
 		if len(value) == 0 || len(value) > runtimeProviderCredentialMaxBytes {

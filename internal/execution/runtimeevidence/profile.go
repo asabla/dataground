@@ -21,6 +21,8 @@ const (
 )
 
 type profile struct {
+	ProviderProfileSourceSHA256  string `json:"providerProfileSourceSHA256,omitempty"`
+	RenderedGatewaySHA256        string `json:"renderedGatewaySHA256,omitempty"`
 	RuntimePolicySHA256          string `json:"runtimePolicySHA256,omitempty"`
 	OpenShellCommit              string `json:"openshellCommit"`
 	GatewayImage                 string `json:"gatewayImage"`
