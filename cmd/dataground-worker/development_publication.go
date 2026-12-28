@@ -41,9 +41,12 @@ func loadDevelopmentPublication(args []string, lookup environmentLookup) (develo
 	flags := flag.NewFlagSet(config.command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var version, deadline string
-	selectedProfile, _ := lookup("DATAGROUND_DEVELOPMENT_RUNTIME_PROFILE")
-	ownedPublication := selectedProfile == ownedWorkspaceRuntimeProfile
-	sourcePublication := selectedProfile == workspaceLocalRuntimeProfile || ownedPublication
+	profile, err := selectGovernedProfile(lookup)
+	if err != nil || !profile.requiresStrictTopology() {
+		return config, errDevelopmentPublication
+	}
+	ownedPublication := profile.exportEnabled()
+	sourcePublication := profile.sourceEnabled()
 	if sourcePublication && config.command != "publish-development" && config.command != "reconcile-authorized-publication" && config.command != "prepare-publication-configuration" {
 		return config, errDevelopmentPublication
 	}
@@ -77,7 +80,6 @@ func loadDevelopmentPublication(args []string, lookup environmentLookup) (develo
 	if flags.NFlag() != len(items) && !(config.authorizedPublication() && config.operationID == "" && flags.NFlag() == len(items)-1) {
 		return config, errDevelopmentPublication
 	}
-	var err error
 	if config.command == "queue-development-publication" {
 		config.deadline, err = time.Parse(time.RFC3339Nano, deadline)
 		if err != nil || config.deadline.Format(time.RFC3339Nano) != deadline {
@@ -91,10 +93,7 @@ func loadDevelopmentPublication(args []string, lookup environmentLookup) (develo
 	if err != nil || strconv.Itoa(config.input.ExpectedVersion) != version {
 		return config, errDevelopmentPublication
 	}
-	if profile, _ := lookup("DATAGROUND_DEVELOPMENT_RUNTIME_PROFILE"); profile != strictLocalRuntimeProfile && profile != workspaceLocalRuntimeProfile && profile != ownedWorkspaceRuntimeProfile {
-		return config, errDevelopmentPublication
-	}
-	acceptance, err := loadLocalRuntimeAcceptanceConfig(lookup)
+	acceptance, err := loadProfileAcceptance(lookup, profile)
 	if err != nil || acceptance.strict == nil {
 		return config, errDevelopmentPublication
 	}
@@ -164,7 +163,7 @@ func verifyDevelopmentPublication(ctx context.Context, config developmentPublica
 	if err != nil || ctx.Err() != nil {
 		return persistence.DevelopmentPublicationEvidence{}, errDevelopmentPublication
 	}
-	return persistence.DevelopmentPublicationEvidence{AcceptanceID: proof.acceptanceID, Generation: proof.generation, Profile: config.acceptance.acceptanceProfile(), ImageReference: config.acceptance.image, ExpiresAt: proof.expiresAt}, nil
+	return persistence.DevelopmentPublicationEvidence{AcceptanceID: proof.acceptanceID, Generation: proof.generation, Profile: string(config.acceptance.profile), ImageReference: config.acceptance.image, ExpiresAt: proof.expiresAt}, nil
 }
 
 func runDevelopmentPublication(ctx context.Context, args []string, output io.Writer) error {
@@ -270,10 +269,10 @@ func (config developmentPublicationConfiguration) isPublicationConsumer() bool {
 	return config.command == "reconcile-development-publication" || config.authorizedPublication()
 }
 func (config developmentPublicationConfiguration) publicationPolicyContract() string {
-	if config.acceptance.workspaceExport {
+	if config.acceptance.profile.exportEnabled() {
 		return reconcile.InvocationAuthorizationPolicyWorkspaceExportContract
 	}
-	if config.acceptance.workspaceSource {
+	if config.acceptance.profile.sourceEnabled() {
 		return reconcile.InvocationAuthorizationPolicySourceContract
 	}
 	if config.authorizedPublication() {
@@ -313,7 +312,7 @@ func writePublicPublicationConfiguration(output io.Writer, input persistence.Dev
 }
 
 func validPublicationDevelopmentPlan(plan execution.ExecutionPlan, acceptance localRuntimeAcceptanceConfig) bool {
-	if !acceptance.workspaceSource {
+	if !acceptance.profile.sourceEnabled() {
 		return validGovernedDevelopmentPlan(plan, acceptance.image, strictLocalRuntimeProfile)
 	}
 	normalized, err := execution.NormalizeExecutionPlan(plan)

@@ -91,7 +91,7 @@ func TestOwnedWorkspaceAcceptanceActualEvidence(t *testing.T) {
 		t.Fatal("stale test generation accepted")
 	}
 	checker.config.minimumGeneration = 1
-	checker.config.workspaceExport = false
+	checker.config.profile = workspaceLocalRuntimeProfile
 	if err := checker.Check(context.Background()); err == nil || deployment.checks.Load() != 1 {
 		t.Fatal("owned receipt accepted by source-only consumer")
 	}

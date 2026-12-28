@@ -70,7 +70,7 @@ func (deployment *fakeRuntimeDeployment) Close() error { deployment.closes.Add(1
 
 func TestStrictWorkerRequiresCompleteIndependentDeploymentPins(t *testing.T) {
 	config := strictAcceptanceConfig(t)
-	if config.acceptanceProfile() != strictLocalRuntimeProfile {
+	if string(config.profile) != strictLocalRuntimeProfile {
 		t.Fatal("strict profile downgraded")
 	}
 	for key := range validStrictAcceptanceEnvironment() {

@@ -18,7 +18,7 @@ func TestWorkspacePublicationRequiresSeparateProfileAndVersionedCommands(t *test
 	values["DATAGROUND_DEVELOPMENT_RUNTIME_PROFILE"] = workspaceLocalRuntimeProfile
 	args := publicationArguments()
 	config, err := loadDevelopmentPublication(args, mapEnvironment(values))
-	if err != nil || config.input.Contract != persistence.WorkspaceDevelopmentPublicationContract || !config.acceptance.workspaceSource || config.acceptance.strict == nil {
+	if err != nil || config.input.Contract != persistence.WorkspaceDevelopmentPublicationContract || !config.acceptance.profile.sourceEnabled() || config.acceptance.strict == nil {
 		t.Fatal("source publication binding missing", err)
 	}
 	for _, command := range []string{"queue-development-publication", "reconcile-development-publication"} {

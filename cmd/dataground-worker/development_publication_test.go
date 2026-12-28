@@ -185,7 +185,7 @@ func TestDevelopmentPublicationVerifiesActualMaterialAndAcceptance(t *testing.T)
 			}
 			proof, err := verifyDevelopmentPublication(ctx, config, publicationPlans{plan: plan}, publicationBundles{bundle}, publicationPolicies{policy}, checker)
 			if mode == "valid" || mode == "authorized" || mode == "source valid" || mode == "owned valid" {
-				if err != nil || proof.Profile != config.acceptance.acceptanceProfile() || proof.ImageReference != config.acceptance.image || !proof.ExpiresAt.After(time.Now()) || deployment.checks.Load() != 1 {
+				if err != nil || proof.Profile != string(config.acceptance.profile) || proof.ImageReference != config.acceptance.image || !proof.ExpiresAt.After(time.Now()) || deployment.checks.Load() != 1 {
 					t.Fatal("verified publication failed", err)
 				}
 			} else if err != errDevelopmentPublication {

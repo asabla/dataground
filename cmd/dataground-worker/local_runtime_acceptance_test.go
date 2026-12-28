@@ -264,7 +264,7 @@ func TestLocalRuntimeAcceptanceActualEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	envelopeDigest, trustDigest := sha256.Sum256(envelope), sha256.Sum256(trust)
-	config := localRuntimeAcceptanceConfig{target: runtimeCertificationTarget{isolationDomainID: document.Statement.Scope.IsolationDomainID, serviceID: document.Statement.Scope.ServiceID, revisionID: document.Statement.Scope.RevisionID}, envelopeFile: filepath.Join(directory, "envelope.json"), trustFile: filepath.Join(directory, "trust.json"), evidenceDirectory: filepath.Join(directory, "evidence"), envelopeSHA256: hex.EncodeToString(envelopeDigest[:]), trustSHA256: hex.EncodeToString(trustDigest[:]), sourceRevision: document.Statement.SourceRevision, minimumGeneration: 1, image: "ghcr.io/asabla/dataground-codex-candidate@" + document.Statement.Publication.Digest, model: document.Statement.Model, nodeBinary: node, githubBinary: gh}
+	config := localRuntimeAcceptanceConfig{profile: localRuntimeProfile, target: runtimeCertificationTarget{isolationDomainID: document.Statement.Scope.IsolationDomainID, serviceID: document.Statement.Scope.ServiceID, revisionID: document.Statement.Scope.RevisionID}, envelopeFile: filepath.Join(directory, "envelope.json"), trustFile: filepath.Join(directory, "trust.json"), evidenceDirectory: filepath.Join(directory, "evidence"), envelopeSHA256: hex.EncodeToString(envelopeDigest[:]), trustSHA256: hex.EncodeToString(trustDigest[:]), sourceRevision: document.Statement.SourceRevision, minimumGeneration: 1, image: "ghcr.io/asabla/dataground-codex-candidate@" + document.Statement.Publication.Digest, model: document.Statement.Model, nodeBinary: node, githubBinary: gh}
 	checker := &localRuntimeAcceptanceChecker{config: config, run: func(ctx context.Context, binary string, args, env []string) ([]byte, error) {
 		args[0] = filepath.Join("../..", args[0])
 		return executeLocalAcceptance(ctx, binary, args, env)
@@ -276,4 +276,12 @@ func TestLocalRuntimeAcceptanceActualEvidence(t *testing.T) {
 	if checker.Check(context.Background()) == nil {
 		t.Fatal("actual evidence accepted a different deployment model")
 	}
+}
+
+func loadLocalRuntimeAcceptanceConfig(lookup environmentLookup) (*localRuntimeAcceptanceConfig, error) {
+	profile, err := selectGovernedProfile(lookup)
+	if err != nil {
+		return nil, err
+	}
+	return loadProfileAcceptance(lookup, profile)
 }

@@ -32,7 +32,7 @@ func (resources *workerResources) prepareGoverned(
 		}
 		resources.runtimeAcceptance = &localRuntimeAcceptanceChecker{config: *config.localAcceptance}
 		checker = resources.runtimeAcceptance
-		acceptanceProfile = config.localAcceptance.acceptanceProfile()
+		acceptanceProfile = string(config.localAcceptance.profile)
 		candidateImage, model = config.localAcceptance.image, config.localAcceptance.model
 	} else {
 		checker, err = newRuntimeCertificationChecker(config.certification, nodeRuntimeCertificationVerifier{})

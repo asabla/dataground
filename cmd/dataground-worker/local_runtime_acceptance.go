@@ -35,8 +35,7 @@ var (
 )
 
 type localRuntimeAcceptanceConfig struct {
-	workspaceExport   bool
-	workspaceSource   bool
+	profile           governedProfile
 	strict            *strictLocalRuntimeConfig
 	target            runtimeCertificationTarget
 	envelopeFile      string
@@ -53,8 +52,8 @@ type localRuntimeAcceptanceConfig struct {
 	githubBinary      string
 }
 
-func loadLocalRuntimeAcceptanceConfig(lookup environmentLookup) (*localRuntimeAcceptanceConfig, error) {
-	config := &localRuntimeAcceptanceConfig{}
+func loadProfileAcceptance(lookup environmentLookup, profile governedProfile) (*localRuntimeAcceptanceConfig, error) {
+	config := &localRuntimeAcceptanceConfig{profile: profile}
 	for _, input := range []struct {
 		name        string
 		destination *string
@@ -92,9 +91,7 @@ func loadLocalRuntimeAcceptanceConfig(lookup environmentLookup) (*localRuntimeAc
 		slices.Sort(config.rejectedIDs)
 		config.rejectedIDs = slices.Compact(config.rejectedIDs)
 	}
-	if profile, _ := lookup("DATAGROUND_DEVELOPMENT_RUNTIME_PROFILE"); profile == strictLocalRuntimeProfile || profile == workspaceLocalRuntimeProfile || profile == ownedWorkspaceRuntimeProfile {
-		config.workspaceExport = profile == ownedWorkspaceRuntimeProfile
-		config.workspaceSource = profile == workspaceLocalRuntimeProfile || config.workspaceExport
+	if profile.requiresStrictTopology() {
 		config.strict, err = loadStrictLocalRuntimeConfig(lookup)
 		if err != nil {
 			return nil, err
@@ -111,7 +108,11 @@ func cleanAbsoluteAcceptancePath(value string) bool {
 }
 
 func (config localRuntimeAcceptanceConfig) valid() bool {
-	if (config.workspaceExport && !config.workspaceSource) || (config.workspaceSource && config.strict == nil) || (config.strict != nil && !config.strict.valid()) || !config.target.valid() || !sha256Pattern.MatchString(config.envelopeSHA256) ||
+	if config.profile.openShellVersion() == "" || config.profile == governedCertificationProfile ||
+		config.profile.requiresStrictTopology() != (config.strict != nil) || (config.strict != nil && !config.strict.valid()) {
+		return false
+	}
+	if !config.target.valid() || !sha256Pattern.MatchString(config.envelopeSHA256) ||
 		!sha256Pattern.MatchString(config.trustSHA256) || !commitPattern.MatchString(config.sourceRevision) ||
 		config.minimumGeneration == 0 || config.minimumGeneration > maximumSafeJSONInteger ||
 		!localCandidateImagePattern.MatchString(config.image) || !localModelPattern.MatchString(config.model) ||
@@ -249,11 +250,11 @@ func (checker *localRuntimeAcceptanceChecker) check(ctx context.Context) (localR
 		slices.Contains(config.rejectedIDs, receipt.AcceptanceID) ||
 		receipt.Scope.IsolationDomainID != config.target.isolationDomainID ||
 		receipt.Scope.ServiceID != config.target.serviceID || receipt.Scope.RevisionID != config.target.revisionID ||
-		receipt.Profile != config.acceptanceProfile() || receipt.Image != config.image || receipt.Model != config.model ||
+		receipt.Profile != string(config.profile) || receipt.Image != config.image || receipt.Model != config.model ||
 		receipt.CertificationEligible == nil || *receipt.CertificationEligible || receipt.DeploymentScope != "loopback-development-only" {
 		return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
 	}
-	if config.workspaceSource {
+	if config.profile.sourceEnabled() {
 		var contract string
 		if json.Unmarshal(receipt.WorkspaceSourceContract, &contract) != nil || contract != "dataground.workspace-source-materialization/v1" {
 			return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
@@ -265,7 +266,7 @@ func (checker *localRuntimeAcceptanceChecker) check(ctx context.Context) (localR
 		field    json.RawMessage
 		expected string
 	}{{receipt.NativeOwnerContract, "dataground.native-owner/v1"}, {receipt.WorkspaceChangesContract, "dataground.workspace-changes/v1"}} {
-		if config.workspaceExport {
+		if config.profile.exportEnabled() {
 			var contract string
 			if json.Unmarshal(helper.field, &contract) != nil || contract != helper.expected {
 				return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
