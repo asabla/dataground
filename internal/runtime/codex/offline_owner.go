@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/asabla/dataground/internal/authz"
 	"github.com/asabla/dataground/internal/execution"
@@ -19,6 +20,7 @@ import (
 // pair at a time. No named address or native endpoint is exposed.
 type OfflineProcessOwner struct {
 	mu       sync.Mutex
+	scope    OfflineScope
 	target   authz.CheckpointTarget
 	binding  [32]byte
 	start    func(context.Context) (execution.RuntimeSession, error)
@@ -31,7 +33,7 @@ func NewOfflineProcessOwner(scope OfflineScope, id string, start func(context.Co
 	if err != nil || !scope.target(id).Valid() || start == nil {
 		return nil, ErrCheckpoint
 	}
-	return &OfflineProcessOwner{target: scope.target(id), binding: binding, start: start}, nil
+	return &OfflineProcessOwner{scope: scope, target: scope.target(id), binding: binding, start: start}, nil
 }
 
 // Close releases any unclaimed process after Serve has returned.
@@ -122,12 +124,13 @@ func (o *OfflineProcessOwner) Serve(ctx context.Context, in, out, exit *os.File)
 		_ = session.Close()
 		return ErrStartupUnconfirmed
 	}
-	relayOffline(ctx, session, in, out)
-	_, err = exit.Write([]byte{1})
+	o.relayOffline(ctx, session, in, out, exit)
+	_, err = exit.Write([]byte{exitConfirmed})
 	return err
 }
 
-func relayOffline(ctx context.Context, session execution.RuntimeSession, in, out *os.File) {
+func (o *OfflineProcessOwner) relayOffline(ctx context.Context, session execution.RuntimeSession, in, out, exit *os.File) {
+	var resumeID atomic.Uint64
 	var workers sync.WaitGroup
 	finished := make(chan struct{}, 3)
 	// A pipe read may split or coalesce JSONL frames. Keep the native
@@ -136,6 +139,19 @@ func relayOffline(ctx context.Context, session execution.RuntimeSession, in, out
 		scanner := bufio.NewScanner(in)
 		scanner.Buffer(make([]byte, 64<<10), maxFrameBytes+1)
 		for scanner.Scan() {
+			if resumeID.Load() == 0 {
+				var request struct {
+					Method string
+					ID     json.RawMessage
+				}
+				if json.Unmarshal(scanner.Bytes(), &request) == nil && request.Method == "thread/resume" {
+					id, ok := numericID(request.ID)
+					if !ok {
+						break
+					}
+					resumeID.Store(id)
+				}
+			}
 			frame := append(scanner.Bytes(), '\n')
 			if n, err := session.Input().Write(frame); err != nil || n != len(frame) {
 				break
@@ -143,7 +159,10 @@ func relayOffline(ctx context.Context, session execution.RuntimeSession, in, out
 		}
 		finished <- struct{}{}
 	})
-	workers.Go(func() { _, _ = io.Copy(out, session.Output()); finished <- struct{}{} })
+	workers.Go(func() {
+		o.forwardResponses(session.Output(), out, exit, &resumeID)
+		finished <- struct{}{}
+	})
 	workers.Go(func() { _, _ = io.Copy(io.Discard, session.Errors()) })
 	workers.Go(func() { _ = session.Wait(); finished <- struct{}{} })
 	select {
@@ -157,7 +176,7 @@ func relayOffline(ctx context.Context, session execution.RuntimeSession, in, out
 }
 
 // OfflinePipeLauncher belongs to one supervisor. The control exchange ends
-// before native traffic starts. The third pipe carries exit confirmation.
+// before native traffic starts. The third pipe carries scoped resume evidence and exit confirmation.
 type OfflinePipeLauncher struct {
 	input, output, exit *os.File
 	once                sync.Once
@@ -180,7 +199,7 @@ func (l *OfflinePipeLauncher) acquire(ctx context.Context, ref OfflineLaunch, st
 	if !claimed {
 		return OfflineTransport{}, ErrStartupUnconfirmed
 	}
-	session := &pipeSession{OfflinePipeLauncher: l, done: make(chan struct{})}
+	session := &pipeSession{OfflinePipeLauncher: l, done: make(chan struct{}), proof: make(chan resumeProof, 1), ref: ref}
 	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
 	ready := ctx.Err() == nil
 	if ready && start {
@@ -216,6 +235,8 @@ type pipeSession struct {
 	*OfflinePipeLauncher
 	done    chan struct{}
 	waitErr error
+	proof   chan resumeProof
+	ref     OfflineLaunch
 }
 
 func (s *pipeSession) Input() io.WriteCloser { return s.input }
@@ -233,8 +254,24 @@ func (s *pipeSession) Wait() error {
 func (s *pipeSession) awaitExit() {
 	defer close(s.done)
 	defer s.exit.Close()
-	var ack [1]byte
-	if _, err := io.ReadFull(s.exit, ack[:]); err != nil || ack[0] != 1 {
+	var tag [1]byte
+	if _, err := io.ReadFull(s.exit, tag[:]); err != nil {
+		s.waitErr = ErrStartupUnconfirmed
+		return
+	}
+	if tag[0] == resumeConfirmed {
+		var proof resumeProof
+		if _, err := io.ReadFull(s.exit, proof[:]); err != nil {
+			s.waitErr = ErrStartupUnconfirmed
+			return
+		}
+		s.proof <- proof
+		if _, err := io.ReadFull(s.exit, tag[:]); err != nil {
+			s.waitErr = ErrStartupUnconfirmed
+			return
+		}
+	}
+	if tag[0] != exitConfirmed {
 		s.waitErr = ErrStartupUnconfirmed
 	}
 }

@@ -157,13 +157,9 @@ func (s *OfflineSession) openThread(ctx context.Context, prior *offlineContinuat
 		method = "thread/resume"
 		params["threadId"] = prior.thread
 	}
-	var response offlineThreadResponse
-	if err := client.request(ctx, method, params, &response); err != nil {
+	thread, err := s.requestThread(ctx, method, params, prior)
+	if err != nil {
 		return err
-	}
-	thread := response.Thread
-	if !response.valid(s.scope) {
-		return ErrCheckpoint
 	}
 	if prior == nil {
 		if len(thread.Turns) != 0 {

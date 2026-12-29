@@ -1,11 +1,13 @@
 package codex_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,7 +141,7 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	}
 	serveSupervisor(t, ctx, owner, childFor("observe"), false)
 	launched.input.mu.Lock()
-	valid := launched.input.initializations == 1 && launched.input.resumes == 1 && launched.input.threads == 0 && launched.input.turns == 1
+	valid := launched.input.initializations == 1 && launched.input.resumes == 1 && launched.input.threads == 0 && launched.input.turns == 1 && launched.input.loaded == 1 && launched.input.reads == 1
 	launched.input.mu.Unlock()
 	if !valid {
 		t.Fatal("native input replay or duplicate resume")
@@ -223,7 +225,11 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	}
 	var launcher codex.OfflineLauncher = rejectLauncher{t}
 	if mode == "restore" || mode == "observe" {
-		launcher = codex.NewOfflinePipeLauncher(os.NewFile(3, "request"), os.NewFile(4, "response"), os.NewFile(5, "exit"))
+		response := os.NewFile(4, "response")
+		if mode == "observe" {
+			response = dropResumeReply(t, response)
+		}
+		launcher = codex.NewOfflinePipeLauncher(os.NewFile(3, "request"), response, os.NewFile(5, "exit"))
 	}
 	if mode != "observe" {
 		session, err := vault.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
@@ -305,4 +311,39 @@ func serveSupervisor(t *testing.T, ctx context.Context, owner *codex.OfflineProc
 	if (loseReply && !errors.Is(err, codex.ErrStartupUnconfirmed)) || (!loseReply && err != nil) {
 		t.Fatal("owner failed", err)
 	}
+}
+
+// Lose exactly the supervisor's copy after the independent owner has received
+// the real response. Preserve all notifications and subsequent read replies.
+func dropResumeReply(t *testing.T, source *os.File) *os.File {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		defer source.Close()
+		defer w.Close()
+		if _, err := io.CopyN(w, source, 1); err != nil {
+			return
+		}
+		scanner := bufio.NewScanner(source)
+		scanner.Buffer(make([]byte, 64<<10), 8<<20)
+		dropped := false
+		for scanner.Scan() {
+			if !dropped {
+				var response struct {
+					Result struct{ Thread json.RawMessage }
+				}
+				if json.Unmarshal(scanner.Bytes(), &response) == nil && len(response.Result.Thread) > 0 {
+					dropped = true
+					continue
+				}
+			}
+			if _, err := w.Write(append(scanner.Bytes(), '\n')); err != nil {
+				return
+			}
+		}
+	}()
+	return r
 }

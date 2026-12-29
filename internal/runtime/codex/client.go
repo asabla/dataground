@@ -316,7 +316,7 @@ func (client *connection) request(ctx context.Context, method string, params any
 	return client.requestGuarded(ctx, method, params, target, nil)
 }
 
-func (client *connection) requestGuarded(ctx context.Context, method string, params any, target any, guard func() error) error {
+func (client *connection) reserveResponse() (uint64, <-chan wireMessage) {
 	client.connectionMu.Lock()
 	client.nextID++
 	id := client.nextID
@@ -324,33 +324,42 @@ func (client *connection) requestGuarded(ctx context.Context, method string, par
 	client.pending[id] = response
 	client.connectionMu.Unlock()
 
-	// The reader consumes a delivered response. A rejected or cancelled
-	// write can also finish the request without ever receiving one.
-	defer func() {
-		client.connectionMu.Lock()
-		delete(client.pending, id)
-		client.connectionMu.Unlock()
-	}()
+	return id, response
+}
+
+func (client *connection) forgetResponse(id uint64) {
+	client.connectionMu.Lock()
+	delete(client.pending, id)
+	client.connectionMu.Unlock()
+}
+
+func (client *connection) requestGuarded(ctx context.Context, method string, params any, target any, guard func() error) error {
+	id, response := client.reserveResponse()
+	defer client.forgetResponse(id)
 	if err := client.writeGuarded(ctx, map[string]any{"id": id, "method": method, "params": params}, guard); err != nil {
 		return err
 	}
 	select {
 	case message := <-response:
-		if message.Error != nil {
-			return fmt.Errorf("codex app-server rejected %s with code %d", method, message.Error.Code)
-		}
-		if target != nil && len(message.Result) > 0 {
-			if err := json.Unmarshal(message.Result, target); err != nil {
-				return client.protocolFailure("response result is invalid")
-			}
-		}
-		return nil
+		return client.decodeResponse(message, method, target)
 	case <-client.done:
 		return client.failure()
 	case <-ctx.Done():
 		client.fail(fmt.Errorf("%w: request cancelled", dgruntime.ErrProtocol))
 		return ctx.Err()
 	}
+}
+
+func (client *connection) decodeResponse(message wireMessage, method string, target any) error {
+	if message.Error != nil {
+		return fmt.Errorf("codex app-server rejected %s with code %d", method, message.Error.Code)
+	}
+	if target != nil && len(message.Result) > 0 {
+		if err := json.Unmarshal(message.Result, target); err != nil {
+			return client.protocolFailure("response result is invalid")
+		}
+	}
+	return nil
 }
 
 func (client *connection) notify(ctx context.Context, method string, params any) error {
