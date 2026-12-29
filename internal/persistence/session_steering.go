@@ -87,10 +87,7 @@ func insertSteeringTurn(ctx context.Context, tx pgx.Tx, target authz.SteeringTar
 	if result.RowsAffected() != 1 {
 		return ErrSteeringConflict
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO session_steering_owners
-		(isolation_domain_id,session_id,turn_id,generation,owner_id,expires_at)
-		VALUES ($1,$2,$3,1,$4,clock_timestamp()+$5::interval)`, target.IsolationDomainID, target.SessionID, target.TurnID, owner.id, SteeringLeaseDuration)
-	return err
+	return insertSteeringOwner(ctx, tx, target, owner, 1)
 }
 
 // AdmitSteering serializes competing controllers on the target row. Policy
@@ -171,7 +168,8 @@ func steeringPermission(decision authz.SteeringDecision) error {
 }
 
 const steeringStatus = `CASE WHEN ack.effect_id IS NOT NULL THEN 'acknowledged'
-	WHEN effect.outcome IN ('denied','unavailable') OR retired.withheld_entry_id IS NOT NULL THEN 'withheld'
+	WHEN effect.outcome IN ('denied','unavailable') OR retired.withheld_entry_id IS NOT NULL
+		OR expired.withheld_entry_id IS NOT NULL THEN 'withheld'
 	ELSE 'unknown' END`
 
 const steeringHistory = `
@@ -184,6 +182,9 @@ const steeringHistory = `
 	LEFT JOIN session_steering_retirements retired
 		ON retired.isolation_domain_id=entry.isolation_domain_id AND retired.session_id=entry.session_id
 		AND retired.withheld_entry_id=entry.id
+	LEFT JOIN session_steering_expirations expired
+		ON expired.isolation_domain_id=entry.isolation_domain_id AND expired.session_id=entry.session_id
+		AND expired.turn_id=entry.turn_id AND expired.withheld_entry_id=entry.id
 	WHERE entry.isolation_domain_id=$1 AND entry.session_id=$2 AND entry.phase='entry' AND entry.server_sequence IS NOT NULL`
 
 func readSteeringReceipt(ctx context.Context, tx pgx.Tx, entry authz.SteeringDecision, digest [sha256.Size]byte) (SteeringReceipt, error) {
