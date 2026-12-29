@@ -24,10 +24,11 @@ type CurrentCheckpointPolicy func(context.Context, authz.CheckpointTarget) *auth
 // The operator supplies a separate high-entropy key outside PostgreSQL.
 // The envelope uses AES-256-GCM with a fresh library-generated nonce.
 type OfflineCheckpointStore struct {
-	repo   *Repository
-	auth   *authn.AuditedAuthenticator
-	policy CurrentCheckpointPolicy
-	aead   cipher.AEAD
+	history bool
+	repo    *Repository
+	auth    *authn.AuditedAuthenticator
+	policy  CurrentCheckpointPolicy
+	aead    cipher.AEAD
 }
 
 func NewOfflineCheckpointStore(repo *Repository, authenticator authn.Authenticator, policy CurrentCheckpointPolicy, key [32]byte) (*OfflineCheckpointStore, error) {
@@ -50,6 +51,24 @@ func NewOfflineCheckpointStore(repo *Repository, authenticator authn.Authenticat
 		return nil, err
 	}
 	return &OfflineCheckpointStore{repo: repo, auth: audited, policy: policy, aead: aead}, nil
+}
+
+// WithNativeHistory opts a separate store into the v3 authority and envelope.
+// Neither a v1 nor a v2 wildcard permit can authorize this mode.
+func (s OfflineCheckpointStore) WithNativeHistory() *OfflineCheckpointStore {
+	s.history = true
+	return &s
+}
+
+func (s *OfflineCheckpointStore) NativeHistoryEnabled() bool {
+	return s != nil && s.history
+}
+
+func (s *OfflineCheckpointStore) restoreAction() authz.CheckpointAction {
+	if s.NativeHistoryEnabled() {
+		return authz.RestoreHistoryCheckpoint
+	}
+	return authz.RestoreWorkspaceCheckpoint
 }
 
 type checkpointAttempt struct {
@@ -136,7 +155,11 @@ func (s *OfflineCheckpointStore) Save(ctx context.Context, target authz.Checkpoi
 // The v2 envelope contains a length-prefixed continuation and the normalized
 // archive. One authenticated write makes their lifetimes indivisible.
 func (s *OfflineCheckpointStore) SaveWorkspaceCheckpoint(ctx context.Context, target authz.CheckpointTarget, credential []byte, prepare func(context.Context) ([32]byte, []byte, error)) error {
-	return s.save(ctx, target, credential, authz.SaveWorkspaceCheckpoint, prepare)
+	action := authz.SaveWorkspaceCheckpoint
+	if s.NativeHistoryEnabled() {
+		action = authz.SaveHistoryCheckpoint
+	}
+	return s.save(ctx, target, credential, action, prepare)
 }
 
 func (s *OfflineCheckpointStore) save(ctx context.Context, target authz.CheckpointTarget, credential []byte, action authz.CheckpointAction, prepare func(context.Context) ([32]byte, []byte, error)) error {
@@ -153,7 +176,7 @@ func (s *OfflineCheckpointStore) save(ctx context.Context, target authz.Checkpoi
 		return err
 	}
 	limit := 4096
-	if action == authz.SaveWorkspaceCheckpoint {
+	if action == authz.SaveWorkspaceCheckpoint || action == authz.SaveHistoryCheckpoint {
 		limit = workspace.MaximumCheckpointBytes
 	}
 	if len(plain) == 0 || len(plain) > limit {
@@ -211,7 +234,7 @@ func (s *OfflineCheckpointStore) Consume(ctx context.Context, target authz.Check
 }
 
 func (s *OfflineCheckpointStore) ConsumeWorkspaceCheckpoint(ctx context.Context, target authz.CheckpointTarget, credential []byte, verify func(context.Context) ([32]byte, error)) ([]byte, error) {
-	plain, _, err := s.consume(ctx, target, credential, authz.RestoreWorkspaceCheckpoint, verify, false)
+	plain, _, err := s.consume(ctx, target, credential, s.restoreAction(), verify, false)
 	return plain, err
 }
 

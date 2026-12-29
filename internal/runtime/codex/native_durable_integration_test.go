@@ -14,7 +14,6 @@ import (
 
 	"github.com/asabla/dataground/internal/authn"
 	"github.com/asabla/dataground/internal/authz"
-
 	"github.com/asabla/dataground/internal/identity"
 	"github.com/asabla/dataground/internal/persistence"
 	dgruntime "github.com/asabla/dataground/internal/runtime"
@@ -22,7 +21,7 @@ import (
 )
 
 // The parent retains only external configuration. Each child has its own Go
-// heap, database pool and credentials. Only the native fixture sees CODEX_HOME.
+// heap, database pool and credentials. The synthetic home is disposable.
 type supervisorFixture struct {
 	Scope           codex.OfflineScope
 	CheckpointID    string
@@ -98,6 +97,11 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		}
 	}
 	run("save")
+	home := filepath.Join(root, "home")
+	run("occupied")
+	if err := os.RemoveAll(home); err != nil {
+		t.Fatal(err)
+	}
 	write("changed")
 	run("drift")
 	if got, err := os.ReadFile(path); err != nil || string(got) != "changed" {
@@ -111,6 +115,12 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		t.Fatal("workspace was not reconstructed")
 	}
 	if err := os.RemoveAll(workspace); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "private-canary")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unrelated home file restored")
+	}
+	if err := os.RemoveAll(home); err != nil {
 		t.Fatal(err)
 	}
 	run("replay")
@@ -130,7 +140,7 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := authz.NewWorkspaceCheckpointPolicy(target, "offline", []byte(`permit(principal,action,resource);`))
+	policy, err := authz.NewHistoryCheckpointPolicy(target, "offline", []byte(`permit(principal,action,resource);`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +148,7 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault := codex.NewWorkspaceVault(store)
+	vault := codex.NewWorkspaceVault(store.WithNativeHistory())
 	if nativeBinaryDigest(t, binary) != f.Scope.RuntimeDigest {
 		t.Fatal("runtime changed")
 	}
@@ -160,6 +170,9 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(root, "home", "private-canary"), []byte("synthetic"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		for range 2 {
 			if err := vault.Persist(ctx, checkpoint, f.CheckpointID, f.Credential[:]); err != nil {
 				t.Fatal("save", err)
@@ -172,7 +185,7 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	}
 	launcher := &lostLaunchReply{t: t, binary: binary, root: root}
 	session, err := vault.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
-	if mode == "drift" || mode == "replay" {
+	if mode == "occupied" || mode == "drift" || mode == "replay" {
 		want := codex.ErrCheckpoint
 		if mode == "replay" {
 			want = persistence.ErrCheckpointUnavailable
@@ -197,8 +210,8 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	fresh := codex.NewWorkspaceVault(observer)
-	if retry, err := fresh.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher); retry != nil || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
+	fresh := codex.NewWorkspaceVault(observer.WithNativeHistory())
+	if retry, err := fresh.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher); retry != nil || !errors.Is(err, codex.ErrCheckpoint) {
 		t.Fatal("retried ambiguous native launch", err)
 	}
 	session, err = fresh.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)

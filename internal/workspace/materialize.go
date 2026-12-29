@@ -14,6 +14,10 @@ import (
 // It must be private to the provisioning boundary until this call completes.
 // Existing destinations are never changed, including empty directories or links.
 func (snapshot *Snapshot) Materialize(ctx context.Context, parent string) (Receipt, error) {
+	return snapshot.materialize(ctx, parent, "workspace")
+}
+
+func (snapshot *Snapshot) materialize(ctx context.Context, parent, destination string) (Receipt, error) {
 	if snapshot == nil || snapshot.entries == nil || ctx == nil {
 		return Receipt{}, ErrSourceInvalid
 	}
@@ -29,7 +33,7 @@ func (snapshot *Snapshot) Materialize(ctx context.Context, parent string) (Recei
 	}
 	defer root.Close()
 	defer directory.Close()
-	if _, err := root.Lstat("workspace"); err == nil {
+	if _, err := root.Lstat(destination); err == nil {
 		return Receipt{}, ErrSourceExists
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Receipt{}, ErrSourceUnavailable
@@ -119,7 +123,7 @@ func (snapshot *Snapshot) Materialize(ctx context.Context, parent string) (Recei
 	if err := ctx.Err(); err != nil {
 		return Receipt{}, err
 	}
-	if err := renameExclusive(directory, staging, "workspace"); err != nil {
+	if err := renameExclusive(directory, staging, destination); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return Receipt{}, ErrSourceExists
 		}

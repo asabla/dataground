@@ -25,6 +25,7 @@ type OfflineStorage interface {
 
 // WorkspaceStorage requires separate authority for copying synthetic files.
 type WorkspaceStorage interface {
+	NativeHistoryEnabled() bool
 	WorkspaceStartupStore
 	SaveWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
 	ConsumeWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
@@ -36,6 +37,7 @@ type OfflineVault struct {
 	save    func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
 	consume func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
 	startup WorkspaceStartupStore
+	history bool
 }
 
 func NewOfflineVault(storage OfflineStorage) *OfflineVault {
@@ -49,7 +51,7 @@ func NewWorkspaceVault(storage WorkspaceStorage) *OfflineVault {
 	if storage == nil {
 		return nil
 	}
-	return &OfflineVault{save: storage.SaveWorkspaceCheckpoint, consume: storage.ConsumeWorkspaceCheckpoint, startup: storage}
+	return &OfflineVault{save: storage.SaveWorkspaceCheckpoint, consume: storage.ConsumeWorkspaceCheckpoint, startup: storage, history: storage.NativeHistoryEnabled()}
 }
 
 type checkpointClaim struct {
@@ -58,6 +60,7 @@ type checkpointClaim struct {
 }
 
 type savedContinuation struct {
+	Rollout *rolloutReceipt `json:",omitempty"`
 	Thread  string
 	History [32]byte
 	Turns   int
@@ -152,12 +155,20 @@ func (v *OfflineVault) Persist(ctx context.Context, c OfflineCheckpoint, id stri
 			return [32]byte{}, nil, ErrCheckpoint
 		}
 		saved := savedContinuation{Thread: state.thread, History: state.history, Turns: state.turns}
+		var prefix []byte
+		if v.history {
+			prefix, saved.Rollout, err = state.historyPrefix(ctx)
+			if err != nil {
+				return [32]byte{}, nil, err
+			}
+			defer clear(prefix)
+		}
 		data, err := json.Marshal(saved)
 		if err != nil || v.startup == nil {
 			return binding, data, err
 		}
 		defer clear(data)
-		frame, err := snapshot.CheckpointFrame(ctx, data)
+		frame, err := snapshot.CheckpointFrameWithPrefix(ctx, data, prefix)
 		return binding, frame, err
 	})
 }
@@ -170,7 +181,7 @@ func (v *OfflineVault) Restore(ctx context.Context, scope OfflineScope, id strin
 	if ctx == nil || v == nil || v.consume == nil || launch == nil || !target.Valid() {
 		return nil, ErrCheckpoint
 	}
-	destination := workspaceDestination{scope: scope, withWorkspace: v.startup != nil}
+	destination := workspaceDestination{scope: scope, withWorkspace: v.startup != nil, history: v.history}
 	data, err := v.consume(ctx, target, credential, destination.verify)
 	defer clear(data)
 	if err != nil {
@@ -190,13 +201,20 @@ func (v *OfflineVault) Restore(ctx context.Context, scope OfflineScope, id strin
 		}
 		return nil, err
 	}
-	return resumeSaved(ctx, transport, scope, saved)
+	return v.resumeSaved(ctx, transport, scope, saved)
 }
 
-func resumeSaved(ctx context.Context, transport execution.RuntimeSession, scope OfflineScope, saved savedContinuation) (*OfflineSession, error) {
+func (v *OfflineVault) resumeSaved(ctx context.Context, transport execution.RuntimeSession, scope OfflineScope, saved savedContinuation) (*OfflineSession, error) {
+	if transport == nil {
+		return nil, ErrCheckpoint
+	}
+	if !saved.validRollout(ctx, scope, v.history) {
+		_ = transport.Close()
+		return nil, ErrCheckpoint
+	}
 	prior := &offlineContinuation{scope: scope, thread: saved.Thread, turns: saved.Turns, history: saved.History}
 	session, err := openOfflineSession(ctx, transport, scope, prior)
-	if err != nil && transport != nil {
+	if err != nil {
 		_ = transport.Close()
 	}
 	return session, err
@@ -214,6 +232,7 @@ func canonicalParent(dir string) bool {
 type workspaceDestination struct {
 	scope         OfflineScope
 	withWorkspace bool
+	history       bool
 	missing       bool
 }
 
@@ -221,6 +240,11 @@ func (r *workspaceDestination) verify(ctx context.Context) ([32]byte, error) {
 	if r.withWorkspace {
 		if !canonicalParent(r.scope.WorkingDir) {
 			return [32]byte{}, ErrCheckpoint
+		}
+		if r.history {
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(r.scope.WorkingDir), "home")); !errors.Is(err, os.ErrNotExist) {
+				return [32]byte{}, ErrCheckpoint
+			}
 		}
 		if _, err := os.Lstat(r.scope.WorkingDir); errors.Is(err, os.ErrNotExist) {
 			r.missing = true
@@ -250,6 +274,9 @@ func (r workspaceDestination) decode(ctx context.Context, data []byte) (savedCon
 	if err != nil {
 		return savedContinuation{}, err
 	}
+	if (saved.Rollout != nil) != r.history {
+		return savedContinuation{}, ErrCheckpoint
+	}
 	if err := r.install(ctx, archive); err != nil {
 		return savedContinuation{}, err
 	}
@@ -258,6 +285,14 @@ func (r workspaceDestination) decode(ctx context.Context, data []byte) (savedCon
 
 // Only a destination observed absent before consumption may be created.
 func (r workspaceDestination) install(ctx context.Context, archive []byte) error {
+	var file nativeRollout
+	if r.history {
+		var err error
+		file, archive, err = r.scope.splitRollout(archive)
+		if err != nil {
+			return err
+		}
+	}
 	snapshot, err := workspace.Inspect(archive, r.scope.archiveDigest())
 	if err != nil {
 		return ErrCheckpoint
@@ -271,6 +306,11 @@ func (r workspaceDestination) install(ctx context.Context, archive []byte) error
 	}
 	if _, err := snapshot.Verify(ctx, parent); err != nil {
 		return ErrCheckpoint
+	}
+	if r.history {
+		if err := workspace.InstallHomeFile(ctx, parent, file.name, file.data); err != nil {
+			return ErrCheckpoint
+		}
 	}
 	return nil
 }

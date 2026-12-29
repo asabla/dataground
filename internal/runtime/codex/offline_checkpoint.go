@@ -33,6 +33,7 @@ type OfflineCheckpoint struct{ state *offlineContinuation }
 type offlineContinuation struct {
 	scope   OfflineScope
 	thread  string
+	rollout string
 	history [32]byte
 	turns   int
 	claim   atomic.Pointer[checkpointClaim]
@@ -101,6 +102,7 @@ func openOfflineSession(ctx context.Context, transport execution.RuntimeSession,
 }
 
 type offlineThread struct {
+	Path          string
 	ID            string
 	Ephemeral     *bool
 	CWD           string
@@ -269,5 +271,5 @@ func (s *OfflineSession) Checkpoint(ctx context.Context) (OfflineCheckpoint, err
 		return OfflineCheckpoint{}, ctx.Err()
 	case <-s.exited:
 	}
-	return OfflineCheckpoint{state: &offlineContinuation{scope: s.scope, thread: threadID, turns: session.turns, history: historyDigest(thread.Turns)}}, nil
+	return OfflineCheckpoint{state: &offlineContinuation{scope: s.scope, thread: threadID, rollout: thread.Path, turns: session.turns, history: historyDigest(thread.Turns)}}, nil
 }

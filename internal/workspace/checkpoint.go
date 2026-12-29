@@ -12,13 +12,20 @@ const MaximumCheckpointBytes = 4 + maximumCheckpointMetadata + MaximumArchiveByt
 // CheckpointFrame pairs opaque continuation metadata with the exact source
 // archive. Callers must encrypt the buffer and clear it after use.
 func (snapshot *Snapshot) CheckpointFrame(ctx context.Context, metadata []byte) ([]byte, error) {
-	if snapshot == nil || len(metadata) == 0 || len(metadata) > maximumCheckpointMetadata {
+	return snapshot.CheckpointFrameWithPrefix(ctx, metadata, nil)
+}
+
+// CheckpointFrameWithPrefix counts additional startup files against the
+// existing archive limit. The prefix is released with the archive.
+func (snapshot *Snapshot) CheckpointFrameWithPrefix(ctx context.Context, metadata, prefix []byte) ([]byte, error) {
+	if snapshot == nil || len(prefix) > MaximumArchiveBytes-len(snapshot.archive) || len(metadata) == 0 || len(metadata) > maximumCheckpointMetadata {
 		return nil, ErrSourceInvalid
 	}
 	var frame bytes.Buffer
-	frame.Grow(4 + len(metadata) + len(snapshot.archive))
+	frame.Grow(4 + len(metadata) + len(prefix) + len(snapshot.archive))
 	frame.Write(binary.BigEndian.AppendUint32(nil, uint32(len(metadata))))
 	frame.Write(metadata)
+	frame.Write(prefix)
 	if err := snapshot.WriteArchive(ctx, &frame); err != nil {
 		clear(frame.Bytes())
 		return nil, err
