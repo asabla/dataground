@@ -21,17 +21,11 @@ func TestNativeCodexCheckpointResume(t *testing.T) {
 	defer cancel()
 	first, workspace, fixture := newNativeFixtureProcess(t, ctx)
 	binary := os.Getenv("DATAGROUND_TEST_CODEX_SESSION_BINARY")
-	file, err := os.Open(binary)
+	workspaceDigest, err := codex.OfflineWorkspaceDigest(ctx, workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hasher := sha256.New()
-	_, err = io.Copy(hasher, file)
-	file.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := codex.OfflineScope{IsolationDomainID: "synthetic-domain", SessionID: "synthetic-session", WorkingDir: workspace, WorkspaceDigest: sha256.Sum256([]byte("empty-fixture")), RuntimeDigest: [32]byte(hasher.Sum(nil))}
+	scope := codex.OfflineScope{IsolationDomainID: "synthetic-domain", SessionID: "synthetic-session", WorkingDir: workspace, WorkspaceDigest: workspaceDigest, RuntimeDigest: nativeBinaryDigest(t, binary)}
 	session, err := codex.NewOfflineSession(ctx, first, scope)
 	if err != nil {
 		t.Fatal("open", err)
@@ -221,4 +215,19 @@ func TestOfflineResumeRejectsChangedThreadAndHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func nativeBinaryDigest(t *testing.T, binary string) [32]byte {
+	t.Helper()
+	file, err := os.Open(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasher := sha256.New()
+	_, err = io.Copy(hasher, file)
+	file.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return [32]byte(hasher.Sum(nil))
 }

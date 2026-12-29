@@ -35,7 +35,7 @@ type offlineContinuation struct {
 	thread  string
 	history [32]byte
 	turns   int
-	used    atomic.Bool
+	claim   atomic.Pointer[checkpointClaim]
 }
 
 // Prevent silent persistence of an unusable empty checkpoint.
@@ -82,7 +82,7 @@ func openOfflineSession(ctx context.Context, transport execution.RuntimeSession,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if prior != nil && !prior.used.CompareAndSwap(false, true) {
+	if prior != nil && !prior.claim.CompareAndSwap(nil, &checkpointClaim{}) {
 		return nil, ErrCheckpoint
 	}
 	process := &offlineProcess{RuntimeSession: transport, exited: make(chan struct{})}
