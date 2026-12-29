@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"time"
 
@@ -164,7 +165,9 @@ func (client *Client) startTurn(ctx context.Context, request dgruntime.StartRequ
 	client.turnID = turnResponse.Turn.ID
 	client.stateMu.Unlock()
 	if client.sequential {
-		return &sessionTurn{Client: client}, nil
+		turn := &sessionTurn{Client: client}
+		rand.Read(turn.binding[:])
+		return turn, nil
 	}
 	return client, nil
 }

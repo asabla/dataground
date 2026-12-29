@@ -72,7 +72,7 @@ Each authenticated human or service principal needs an explicit allow at both `e
 
 ### Durable steering receipts
 
-The internal [controller](../../internal/interaction/steering.go) mediates steering for one owner-supplied active turn per platform session. The owner must supply the underlying authenticator, trusted current policy source and exact binding between platform identifiers and the native handle. PostgreSQL schema 90 preserves the initial binding to a published service revision and attributes each decision to its platform turn, including records migrated from schema 89. An ordinary invocation turn lacks the required capability. Another owner cannot rebind the same platform session after a restart.
+The internal [controller](../../internal/interaction/steering.go) mediates steering for one owner-supplied active turn per platform session. The owner must supply the underlying authenticator, trusted current policy source and exact binding between platform identifiers and the native handle. PostgreSQL preserves the initial binding to a published service revision and attributes each decision to its platform turn, including records migrated from schema 89. An ordinary invocation turn lacks the required capability. Another owner cannot rebind the same platform session after a restart.
 
 The internal gateway audits authentication when a connection opens, on every command including retries, and on receipt recovery. Command authentication and both authorization decisions share a correlation ID. A connection pins the principal ID and kind. It accepts a renewed credential for that identity and checks domain membership each time. It retains no bearer token. Failure to record authentication stops the command before admission.
 
@@ -90,13 +90,21 @@ The owner resolves policy at entry and again under the revision lock before deli
 
 After reconnect, exact replay requires current entry permission and the original turn, actor, command ID, client sequence, expected version and text. It preserves the original receipt attribution. A new connection starts its own sequence for new commands. `Gateway.Recover` reads a receipt without a native handle and cannot reserve or issue work. There is no automatic retry or operator override for an unknown result. Downgrade refuses to discard retained steering history.
 
+### Steering ownership
+
+The internal worker supplies a fresh `persistence.NewSteeringOwner()` at binding. Each turn has its own 30-second lease measured by PostgreSQL. The worker must drive `Session.Heartbeat` independently of controller traffic, for example every ten seconds. A successful heartbeat returns the database expiry. Stop issuing work if renewal fails. An expired lease cannot be renewed. A worker must finish attachment before its previous lease expires.
+
+Connection setup, admission, effect authorization, dispatch, retirement and successor attachment check the owner. The effect check repeats after policy resolution. The journal keeps a late acknowledgement for the exact authorized effect even if the lease expired during delivery. An expired worker has no authority to send a new command. Lease expiry alone says nothing about whether the runtime is still running.
+
+Schema 91 stores the digest of a random per-handle adapter binding and attributes numbered decisions and retirements to their owner. Stop old workers before applying this migration. Older receipts remain readable with current authorization, but earlier turns lack binding evidence and cannot acquire a lease. Downgrade refuses to discard ownership records. The gateway has no background worker or public session endpoint.
+
 ### Handoff between steering turns
 
 The owner drains events and calls [`Session.Retire`](../../internal/interaction/handoff.go) with the current session version before starting the next native turn. Retirement requires a known success, failure or interruption. Cancelling a wait or losing the transport cannot establish that result. The journal serializes retirement with command reservations and effect decisions. A reservation without effect permission becomes permanently withheld. An allowed effect without a durable acknowledgement blocks handoff, even after the turn ends.
 
 After starting the next turn, the owner calls `RetiredTurn.AttachNext` with a fresh platform turn ID. The Codex adapter checks that the handle is the current immediate successor on the same connection. The journal accepts one successor, preserves the session version and rejects reused turn IDs. Controllers reconnect and obtain fresh turn-specific policy decisions. The retired turn remains available for authorized receipt recovery only. Losing the in-memory handoff between retirement and attachment leaves the session closed to new work.
 
-[Handoff tests](../../internal/persistence/steering_turn_integration_test.go) cover migration, terminal outcomes, lost delivery evidence and cross-turn replay. [PostgreSQL integration tests](../../internal/persistence/session_steering_integration_test.go) use a synthetic turn. The journal orders steering commands only. Public session creation, transport integration, owner leases, a shared event stream for all command types, controlled recovery of ambiguous effects and public steering remain outstanding. This path is separate from the governed invocation worker.
+[Handoff tests](../../internal/persistence/steering_turn_integration_test.go) cover migration, terminal outcomes, lost delivery evidence and cross-turn replay. [PostgreSQL integration tests](../../internal/persistence/session_steering_integration_test.go) use a synthetic turn. The journal orders steering commands only. Public session creation, transport integration, worker replacement, a shared event stream for all command types, controlled recovery of ambiguous effects and public steering remain outstanding. This path is separate from the governed invocation worker.
 
 ## Sequential Codex turns
 

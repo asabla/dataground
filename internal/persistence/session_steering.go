@@ -38,6 +38,7 @@ type SteeringReceipt struct {
 // Receipt lookup never reconstructs delivery authority.
 type SteeringReservation struct {
 	entry    authz.SteeringDecision
+	owner    SteeringOwner
 	sequence int64
 }
 
@@ -46,30 +47,55 @@ type SteeringDelivery struct {
 	effectID string
 }
 
-func (r *Repository) BindSteeringTurn(ctx context.Context, target authz.SteeringTarget) error {
+func (r *Repository) BindSteeringTurn(ctx context.Context, target authz.SteeringTarget, owner SteeringOwner, binding [32]byte) error {
 	if r == nil || r.pool == nil || !target.Valid() {
 		return authz.ErrInvalid
 	}
-	result, err := r.pool.Exec(ctx, `
-		WITH bound AS (
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	result, err := tx.Exec(ctx, `
 		INSERT INTO session_steering_targets(isolation_domain_id,session_id,service_id,revision_id,turn_id)
 		SELECT isolation_domain_id,$2,service_id,id,$5 FROM service_revisions
 		WHERE isolation_domain_id=$1 AND service_id=$3 AND id=$4 AND state='published' FOR SHARE
-		ON CONFLICT DO NOTHING RETURNING isolation_domain_id,session_id,turn_id)
-		INSERT INTO session_steering_turns (isolation_domain_id,session_id,turn_id,ordinal)
-		SELECT isolation_domain_id,session_id,turn_id,1 FROM bound`, target.IsolationDomainID, target.SessionID, target.ServiceID, target.RevisionID, target.TurnID)
+		ON CONFLICT DO NOTHING`, target.IsolationDomainID, target.SessionID, target.ServiceID, target.RevisionID, target.TurnID)
 	if err != nil {
 		return err
 	}
 	if result.RowsAffected() != 1 {
 		return ErrSteeringConflict
 	}
-	return nil
+	if err := insertSteeringTurn(ctx, tx, target, 1, owner, binding); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func insertSteeringTurn(ctx context.Context, tx pgx.Tx, target authz.SteeringTarget, ordinal int64, owner SteeringOwner, binding [32]byte) error {
+	if owner.id == "" || binding == ([32]byte{}) {
+		return authz.ErrInvalid
+	}
+	digest := sha256.Sum256(binding[:])
+	result, err := tx.Exec(ctx, `INSERT INTO session_steering_turns
+		(isolation_domain_id,session_id,turn_id,ordinal,binding_digest) VALUES ($1,$2,$3,$4,$5)
+		ON CONFLICT DO NOTHING`, target.IsolationDomainID, target.SessionID, target.TurnID, ordinal, digest[:])
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		return ErrSteeringConflict
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO session_steering_owners
+		(isolation_domain_id,session_id,turn_id,generation,owner_id,expires_at)
+		VALUES ($1,$2,$3,1,$4,clock_timestamp()+$5::interval)`, target.IsolationDomainID, target.SessionID, target.TurnID, owner.id, SteeringLeaseDuration)
+	return err
 }
 
 // AdmitSteering serializes competing controllers on the target row. Policy
 // refusals, version conflicts and authorized reads all retain an audit record.
-func (r *Repository) AdmitSteering(ctx context.Context, entry authz.SteeringDecision, digest [sha256.Size]byte, readOnly bool) (SteeringReceipt, *SteeringReservation, error) {
+func (r *Repository) AdmitSteering(ctx context.Context, entry authz.SteeringDecision, digest [sha256.Size]byte, owner SteeringOwner) (SteeringReceipt, *SteeringReservation, error) {
 	if r == nil || r.pool == nil || entry.Phase() != authz.SteeringEntry {
 		return SteeringReceipt{}, nil, authz.ErrInvalid
 	}
@@ -80,10 +106,20 @@ func (r *Repository) AdmitSteering(ctx context.Context, entry authz.SteeringDeci
 	defer tx.Rollback(ctx)
 	// A stale turn or withdrawn revision still has an attributable policy
 	// decision. Keep its audit record without granting a reservation.
-	_, outcome := lockSteeringTurn(ctx, tx, entry.Request().Target, readOnly)
+	readOnly := owner.id == ""
+	access := steeringActive
+	if readOnly {
+		access = steeringHistoryRead
+	}
+	_, outcome := lockSteeringTurn(ctx, tx, entry.Request().Target, access)
 	var receipt SteeringReceipt
 	var reservation *SteeringReservation
 	if outcome == nil {
+		if !readOnly {
+			if err := checkSteeringOwner(ctx, tx, entry.Request().Target, owner); err != nil {
+				return SteeringReceipt{}, nil, err
+			}
+		}
 		receipt, reservation, outcome = assessSteeringEntry(ctx, tx, entry, digest, readOnly)
 	} else if !errors.Is(outcome, ErrSteeringConflict) {
 		return SteeringReceipt{}, nil, outcome
@@ -91,9 +127,10 @@ func (r *Repository) AdmitSteering(ctx context.Context, entry authz.SteeringDeci
 	var sequence int64
 	var digestValue []byte
 	if reservation != nil {
+		reservation.owner = owner
 		sequence, digestValue = reservation.sequence, digest[:]
 	}
-	if _, err := appendSteeringDecision(ctx, tx, entry, sequence, digestValue); err != nil {
+	if _, err := appendSteeringDecision(ctx, tx, entry, sequence, digestValue, owner); err != nil {
 		return SteeringReceipt{}, nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -212,17 +249,17 @@ func checkSteeringOrder(ctx context.Context, tx pgx.Tx, request authz.SteeringRe
 	return nil
 }
 
-func appendSteeringDecision(ctx context.Context, tx pgx.Tx, decision authz.SteeringDecision, sequence int64, digest []byte) (string, error) {
+func appendSteeringDecision(ctx context.Context, tx pgx.Tx, decision authz.SteeringDecision, sequence int64, digest []byte, owner SteeringOwner) (string, error) {
 	request := decision.Request()
 	policy := decision.Policy()
 	id := identity.New("std")
 	_, err := tx.Exec(ctx, `INSERT INTO session_steering_decisions(
 		isolation_domain_id,session_id,id,command_id,connection_id,client_sequence,expected_version,actor_id,actor_kind,
-		correlation_id,phase,policy_contract,policy_set_id,policy_digest,outcome,server_sequence,input_digest,turn_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,nullif($13,''),nullif($14,''),$15,nullif($16::bigint,0),$17,$18)`,
+		correlation_id,phase,policy_contract,policy_set_id,policy_digest,outcome,server_sequence,input_digest,turn_id,owner_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,nullif($13,''),nullif($14,''),$15,nullif($16::bigint,0),$17,$18,nullif($19,''))`,
 		request.Target.IsolationDomainID, request.Target.SessionID, id, request.CommandID, request.ConnectionID, request.ClientSequence,
 		request.ExpectedVersion, decision.ActorID(), decision.ActorKind(), request.CorrelationID, decision.Phase(), authz.SteeringPolicyContract,
-		policy.PolicySetID, policy.Digest, decision.Outcome(), sequence, digest, request.Target.TurnID)
+		policy.PolicySetID, policy.Digest, decision.Outcome(), sequence, digest, request.Target.TurnID, owner.id)
 	return id, err
 }
 
@@ -238,7 +275,10 @@ func (r *Repository) AuthorizeSteeringEffect(ctx context.Context, reservation *S
 		return SteeringDelivery{}, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := lockSteeringTurn(ctx, tx, target, false); err != nil {
+	if _, err := lockSteeringTurn(ctx, tx, target, steeringActive); err != nil {
+		return SteeringDelivery{}, err
+	}
+	if err := checkSteeringOwner(ctx, tx, target, reservation.owner); err != nil {
 		return SteeringDelivery{}, err
 	}
 	effect, err := decide(ctx)
@@ -249,7 +289,10 @@ func (r *Repository) AuthorizeSteeringEffect(ctx context.Context, reservation *S
 		reservation.entry.ActorID() != effect.ActorID() || reservation.entry.ActorKind() != effect.ActorKind() {
 		return SteeringDelivery{}, authz.ErrInvalid
 	}
-	id, err := appendSteeringDecision(ctx, tx, effect, reservation.sequence, nil)
+	if err := checkSteeringOwner(ctx, tx, target, reservation.owner); err != nil {
+		return SteeringDelivery{}, err
+	}
+	id, err := appendSteeringDecision(ctx, tx, effect, reservation.sequence, nil, reservation.owner)
 	if err != nil {
 		return SteeringDelivery{}, err
 	}
