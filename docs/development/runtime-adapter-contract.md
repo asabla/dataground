@@ -64,6 +64,12 @@ The offline `TestNativeCodexQuestion/steering` case uses a pending question to k
 
 These checks supply internal adapter evidence only. Public steering requires controller authorization, ordering, durable command receipts, audit, replay and a declared release capability.
 
+### Controller policy
+
+The internal `dataground.session-steering-policy/v1` evaluator binds a Cedar policy snapshot to one isolation domain, service, revision, platform session and platform turn. The action is `DataGround::Action::"steer"` on the `DataGround::AgentSession` resource. Cedar receives `isolationDomainID`, `serviceID`, `revisionID`, `turnID`, `connectionID` and `phase` as context. Native routing identifiers and input text stay outside the decision.
+
+Each authenticated human or service principal needs an explicit allow at both `entry` and `effect`. The two decisions must use the same actor and command. A missing or mismatched snapshot and any Cedar evaluation error yield an unavailable outcome. A broad permit cannot grant control to a sandbox workload. This evaluator is independent of the public API policy and supplies no default grant.
+
 ## Sequential Codex turns
 
 Adapters that expose the separate sequential session contract and report cumulative session usage can run `runtimetest.RunSequentialSession`. The fixture holds the first turn open, delivers a usage snapshot and completion when released, then starts a second turn on the same native session. The shared assertions cover concurrent admission, unread event fencing, fixed session configuration, turn-local sequence and cumulative usage, and interrupt authority on the active turn. The Codex fixture also sends delayed usage from the retired turn and verifies exact native thread and interrupt targets.
