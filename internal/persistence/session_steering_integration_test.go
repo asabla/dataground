@@ -33,15 +33,31 @@ func (turn *syntheticSteeringTurn) Steer(ctx context.Context, text string) error
 	return nil
 }
 
+// Only credential validation and native input are simulated. The gateway
+// still has to record each authentication attempt before policy evaluation.
+type steeringAccounts map[string]authn.Principal
+
+func (steeringAccounts) AuthenticationMethod() authn.AuthenticationMethod {
+	return authn.AuthenticationMethodOIDC
+}
+func (a steeringAccounts) Authenticate(_ context.Context, token []byte) (authn.Principal, error) {
+	p, ok := a[string(token)]
+	if !ok {
+		return authn.Principal{}, authn.ErrInvalidCredential
+	}
+	return p, nil
+}
+
 type steeringFixture struct {
-	ctx     context.Context
-	pool    *pgxpool.Pool
-	target  authz.SteeringTarget
-	actor   authn.Principal
-	repo    *persistence.Repository
-	turn    *syntheticSteeringTurn
-	session *interaction.Session
-	policy  interaction.CurrentPolicy
+	accounts steeringAccounts
+	ctx      context.Context
+	pool     *pgxpool.Pool
+	target   authz.SteeringTarget
+	actor    authn.Principal
+	repo     *persistence.Repository
+	turn     *syntheticSteeringTurn
+	session  *interaction.Session
+	policy   interaction.CurrentPolicy
 }
 
 func steeringPrincipal(t *testing.T, scope string) authn.Principal {
@@ -78,7 +94,18 @@ func newSteeringFixture(t *testing.T) *steeringFixture {
 	if _, err := pool.Exec(ctx, `UPDATE service_revisions SET state='published' WHERE isolation_domain_id=$1 AND id=$2`, scope, target.RevisionID); err != nil {
 		t.Fatal(err)
 	}
-	return &steeringFixture{ctx: ctx, pool: pool, repo: repo, target: target, actor: actor, turn: &syntheticSteeringTurn{}}
+	return &steeringFixture{accounts: steeringAccounts{"first": actor}, ctx: ctx, pool: pool, repo: repo, target: target, actor: actor, turn: &syntheticSteeringTurn{}}
+}
+
+func (f *steeringFixture) gateway(t *testing.T, repo *persistence.Repository) *interaction.Gateway {
+	t.Helper()
+	gateway, err := interaction.NewGateway(repo, func(ctx context.Context, target authz.SteeringTarget) *authz.SteeringPolicy {
+		return f.policy(ctx, target)
+	}, f.accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gateway
 }
 
 func (f *steeringFixture) bind(t *testing.T, source string) *interaction.Connection {
@@ -88,13 +115,11 @@ func (f *steeringFixture) bind(t *testing.T, source string) *interaction.Connect
 		t.Fatal(err)
 	}
 	f.policy = func(context.Context, authz.SteeringTarget) *authz.SteeringPolicy { return policy }
-	f.session, err = interaction.Bind(f.ctx, f.repo, func(ctx context.Context, target authz.SteeringTarget) *authz.SteeringPolicy {
-		return f.policy(ctx, target)
-	}, f.target, f.turn)
+	f.session, err = f.gateway(t, f.repo).Bind(f.ctx, f.target, f.turn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := f.session.Connect(f.actor)
+	conn, err := f.session.Connect(f.ctx, []byte("first"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,32 +144,33 @@ func TestSteeringReceiptsSurviveReconnectWithoutReissuingInput(t *testing.T) {
 		}
 		return nil
 	}
-	receipt, err := controller.Steer(f.ctx, command)
+	receipt, err := controller.Steer(f.ctx, []byte("first"), command)
 	if err != nil || receipt.Status != persistence.SteeringAcknowledged || receipt.ActorID != f.actor.ID() || receipt.ServerSequence != 1 || receipt.Request.Target != f.target {
 		t.Fatal("incorrect receipt", err)
 	}
-	restarted := persistence.NewRepository(f.pool)
-	if _, err := interaction.Bind(f.ctx, restarted, f.policy, f.target, &syntheticSteeringTurn{}); !errors.Is(err, persistence.ErrSteeringConflict) {
+	restarted := f.gateway(t, persistence.NewRepository(f.pool))
+	if _, err := restarted.Bind(f.ctx, f.target, &syntheticSteeringTurn{}); !errors.Is(err, persistence.ErrSteeringConflict) {
 		t.Fatal("session rebound after restart", err)
 	}
-	replayed, err := interaction.Recover(f.ctx, restarted, f.policy, f.target, f.actor, command)
+	replayed, err := restarted.Recover(f.ctx, f.target, []byte("first"), command)
 	if err != nil || replayed != receipt {
 		t.Fatal("receipt changed across restart", err)
 	}
-	other := steeringPrincipal(t, f.target.IsolationDomainID)
-	if _, err := interaction.Recover(f.ctx, restarted, f.policy, f.target, other, command); !errors.Is(err, persistence.ErrSteeringConflict) {
+	f.accounts["other"] = steeringPrincipal(t, f.target.IsolationDomainID)
+	if _, err := restarted.Recover(f.ctx, f.target, []byte("other"), command); !errors.Is(err, persistence.ErrSteeringConflict) {
 		t.Fatal("controller read a different actor's receipt", err)
 	}
-	if _, err := f.session.Connect(steeringPrincipal(t, identity.New("iso"))); !errors.Is(err, authz.ErrDenied) {
+	f.accounts["foreign"] = steeringPrincipal(t, identity.New("iso"))
+	if _, err := f.session.Connect(f.ctx, []byte("foreign")); !errors.Is(err, authz.ErrDenied) {
 		t.Fatal("foreign principal admitted")
 	}
-	if _, err := interaction.Recover(f.ctx, restarted, f.policy, f.target, f.actor, steeringCommand(2, 1)); !errors.Is(err, persistence.ErrSteeringMissing) {
+	if _, err := restarted.Recover(f.ctx, f.target, []byte("first"), steeringCommand(2, 1)); !errors.Is(err, persistence.ErrSteeringMissing) {
 		t.Fatal("recovery created new command", err)
 	}
 	changed := command
 	changed.Text += " changed"
 	for _, invalid := range []interaction.Command{changed, steeringCommand(2, 0), steeringCommand(3, 1), steeringCommand(1, 1)} {
-		if _, err := controller.Steer(f.ctx, invalid); !errors.Is(err, persistence.ErrSteeringConflict) {
+		if _, err := controller.Steer(f.ctx, []byte("first"), invalid); !errors.Is(err, persistence.ErrSteeringConflict) {
 			t.Fatal("conflicting input accepted", err)
 		}
 	}
@@ -166,7 +192,8 @@ func TestSteeringConcurrentControllersPreserveCommandOrder(t *testing.T) {
 	f := newSteeringFixture(t)
 	first := f.bind(t, `permit(principal,action,resource);`)
 	actor := steeringPrincipal(t, f.target.IsolationDomainID)
-	second, err := f.session.Connect(actor)
+	f.accounts["second"] = actor
+	second, err := f.session.Connect(f.ctx, []byte("second"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +210,7 @@ func TestSteeringConcurrentControllersPreserveCommandOrder(t *testing.T) {
 	}
 	cmd := steeringCommand(1, 0)
 	finished := make(chan error, 1)
-	go func() { _, err := first.Steer(f.ctx, cmd); finished <- err }()
+	go func() { _, err := first.Steer(f.ctx, []byte("first"), cmd); finished <- err }()
 	select {
 	case <-entered:
 	case err := <-finished:
@@ -191,10 +218,10 @@ func TestSteeringConcurrentControllersPreserveCommandOrder(t *testing.T) {
 	case <-f.ctx.Done():
 		t.Fatal(f.ctx.Err())
 	}
-	if replay, err := first.Steer(f.ctx, cmd); err != nil || replay.Status != persistence.SteeringUnknown {
+	if replay, err := first.Steer(f.ctx, []byte("first"), cmd); err != nil || replay.Status != persistence.SteeringUnknown {
 		t.Fatal("in-flight replay was not fenced", err)
 	}
-	if _, err := second.Steer(f.ctx, steeringCommand(1, 1)); !errors.Is(err, persistence.ErrSteeringUnknown) {
+	if _, err := second.Steer(f.ctx, []byte("second"), steeringCommand(1, 1)); !errors.Is(err, persistence.ErrSteeringUnknown) {
 		t.Fatal("overlapping command admitted", err)
 	}
 	close(release)
@@ -202,10 +229,10 @@ func TestSteeringConcurrentControllersPreserveCommandOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.turn.send = nil
-	if _, err := second.Steer(f.ctx, steeringCommand(1, 0)); !errors.Is(err, persistence.ErrSteeringConflict) {
+	if _, err := second.Steer(f.ctx, []byte("second"), steeringCommand(1, 0)); !errors.Is(err, persistence.ErrSteeringConflict) {
 		t.Fatal("stale controller overwrote first command", err)
 	}
-	receipt, err := second.Steer(f.ctx, steeringCommand(1, 1))
+	receipt, err := second.Steer(f.ctx, []byte("second"), steeringCommand(1, 1))
 	if err != nil || receipt.ActorID != actor.ID() || receipt.ServerSequence != 2 || f.turn.calls.Load() != 2 {
 		t.Fatal("ordered second command lost authorship", err)
 	}
@@ -214,12 +241,13 @@ func TestSteeringConcurrentControllersPreserveCommandOrder(t *testing.T) {
 func TestSteeringRevocationAndLossFenceNativeDelivery(t *testing.T) {
 	f := newSteeringFixture(t)
 	controller := f.bind(t, `permit(principal == DataGround::User::"`+f.actor.ID()+`",action,resource);`)
-	observer, err := f.session.Connect(steeringPrincipal(t, f.target.IsolationDomainID))
+	f.accounts["observer"] = steeringPrincipal(t, f.target.IsolationDomainID)
+	observer, err := f.session.Connect(f.ctx, []byte("observer"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := steeringCommand(1, 0)
-	if _, err := observer.Steer(f.ctx, cmd); !errors.Is(err, authz.ErrDenied) {
+	if _, err := observer.Steer(f.ctx, []byte("observer"), cmd); !errors.Is(err, authz.ErrDenied) {
 		t.Fatal("observer inherited steering", err)
 	}
 	allow := f.policy
@@ -231,27 +259,27 @@ func TestSteeringRevocationAndLossFenceNativeDelivery(t *testing.T) {
 		f.policy = func(context.Context, authz.SteeringTarget) *authz.SteeringPolicy { return revoked }
 		return allow(ctx, target)
 	}
-	withheld, err := controller.Steer(f.ctx, cmd)
+	withheld, err := controller.Steer(f.ctx, []byte("first"), cmd)
 	if !errors.Is(err, authz.ErrDenied) || withheld.Status != persistence.SteeringWithheld || f.turn.calls.Load() != 0 {
 		t.Fatal("revoked controller reached turn", err)
 	}
-	if _, err := controller.Steer(f.ctx, cmd); !errors.Is(err, authz.ErrDenied) {
+	if _, err := controller.Steer(f.ctx, []byte("first"), cmd); !errors.Is(err, authz.ErrDenied) {
 		t.Fatal("revoked controller read old receipt", err)
 	}
 	f.policy = allow
-	if replay, err := controller.Steer(f.ctx, cmd); err != nil || replay != withheld {
+	if replay, err := controller.Steer(f.ctx, []byte("first"), cmd); err != nil || replay != withheld {
 		t.Fatal("grant restoration retried a withheld command", err)
 	}
 	f.turn.send = func(context.Context, string) error { return errors.New("private native error") }
 	next := steeringCommand(2, 1)
-	unknown, err := controller.Steer(f.ctx, next)
+	unknown, err := controller.Steer(f.ctx, []byte("first"), next)
 	if !errors.Is(err, persistence.ErrSteeringUnknown) || strings.Contains(err.Error(), "private") || unknown.Status != persistence.SteeringUnknown {
 		t.Fatal("ambiguous effect lost safe classification")
 	}
-	if replay, err := interaction.Recover(f.ctx, persistence.NewRepository(f.pool), allow, f.target, f.actor, next); err != nil || replay != unknown {
+	if replay, err := f.gateway(t, persistence.NewRepository(f.pool)).Recover(f.ctx, f.target, []byte("first"), next); err != nil || replay != unknown {
 		t.Fatal("ambiguous command changed on recovery", err)
 	}
-	if _, err := controller.Steer(f.ctx, steeringCommand(3, 2)); !errors.Is(err, persistence.ErrSteeringUnknown) || f.turn.calls.Load() != 1 {
+	if _, err := controller.Steer(f.ctx, []byte("first"), steeringCommand(3, 2)); !errors.Is(err, persistence.ErrSteeringUnknown) || f.turn.calls.Load() != 1 {
 		t.Fatal("unobserved effect was repeated or bypassed", err)
 	}
 }
@@ -285,7 +313,7 @@ func TestSteeringCannotCombineControllersOrBypassAudit(t *testing.T) {
 	}); err == nil {
 		t.Fatal("missing audit authorized delivery")
 	}
-	if replay, err := controller.Steer(f.ctx, cmd); err != nil || replay.Status != persistence.SteeringUnknown || f.turn.calls.Load() != 0 {
+	if replay, err := controller.Steer(f.ctx, []byte("first"), cmd); err != nil || replay.Status != persistence.SteeringUnknown || f.turn.calls.Load() != 0 {
 		t.Fatal("replay reconstructed lost delivery authority", err)
 	}
 }
@@ -297,14 +325,14 @@ func TestSteeringAcknowledgementLossDoesNotRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := steeringCommand(1, 0)
-	receipt, err := controller.Steer(f.ctx, cmd)
+	receipt, err := controller.Steer(f.ctx, []byte("first"), cmd)
 	if !errors.Is(err, persistence.ErrSteeringUnknown) || receipt.Status != persistence.SteeringUnknown || f.turn.calls.Load() != 1 {
 		t.Fatal("missing acknowledgement masked", err)
 	}
 	if _, err := f.pool.Exec(f.ctx, `ALTER TABLE session_steering_acknowledgements DROP CONSTRAINT fail_ack`); err != nil {
 		t.Fatal(err)
 	}
-	if replay, err := controller.Steer(f.ctx, cmd); err != nil || replay != receipt || f.turn.calls.Load() != 1 {
+	if replay, err := controller.Steer(f.ctx, []byte("first"), cmd); err != nil || replay != receipt || f.turn.calls.Load() != 1 {
 		t.Fatal("new delivery after storage recovered", err)
 	}
 }
@@ -316,17 +344,17 @@ func TestSteeringDisconnectedCallerDoesNotLoseAcknowledgement(t *testing.T) {
 	defer cancel()
 	f.turn.send = func(context.Context, string) error { cancel(); return nil }
 	cmd := steeringCommand(1, 0)
-	receipt, err := controller.Steer(ctx, cmd)
+	receipt, err := controller.Steer(ctx, []byte("first"), cmd)
 	if err != nil || receipt.Status != persistence.SteeringAcknowledged {
 		t.Fatal("lost acknowledged command", err)
 	}
-	if replay, err := interaction.Recover(f.ctx, f.repo, f.policy, f.target, f.actor, cmd); err != nil || replay != receipt {
+	if replay, err := f.gateway(t, f.repo).Recover(f.ctx, f.target, []byte("first"), cmd); err != nil || replay != receipt {
 		t.Fatal("recovery lost acknowledgement", err)
 	}
 	if _, err := f.pool.Exec(f.ctx, `UPDATE service_revisions SET state='retired' WHERE isolation_domain_id=$1 AND id=$2`, f.target.IsolationDomainID, f.target.RevisionID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := controller.Steer(f.ctx, steeringCommand(2, 1)); !errors.Is(err, persistence.ErrSteeringConflict) || f.turn.calls.Load() != 1 {
+	if _, err := controller.Steer(f.ctx, []byte("first"), steeringCommand(2, 1)); !errors.Is(err, persistence.ErrSteeringConflict) || f.turn.calls.Load() != 1 {
 		t.Fatal("retired revision accepted new work", err)
 	}
 }

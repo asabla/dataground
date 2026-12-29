@@ -1,5 +1,5 @@
 // Package interaction mediates internal commands against an owner-bound turn.
-// It does not own runtime startup, authentication or public transport.
+// It does not own runtime startup or public transport.
 package interaction
 
 import (
@@ -20,41 +20,25 @@ import (
 type CurrentPolicy func(context.Context, authz.SteeringTarget) *authz.SteeringPolicy
 
 type Session struct {
-	target     authz.SteeringTarget
-	turn       dgruntime.SteeringTurn
-	repository *persistence.Repository
-	policy     CurrentPolicy
+	target  authz.SteeringTarget
+	turn    dgruntime.SteeringTurn
+	gateway *Gateway
 }
 
 // Bind requires the owner to supply the exact platform target and live turn.
 // A platform session can be bound only once, including across process restarts.
-func Bind(ctx context.Context, repository *persistence.Repository, policy CurrentPolicy, target authz.SteeringTarget, turn dgruntime.Turn) (*Session, error) {
-	if ctx == nil || repository == nil || policy == nil || !target.Valid() {
+func (g *Gateway) Bind(ctx context.Context, target authz.SteeringTarget, turn dgruntime.Turn) (*Session, error) {
+	if ctx == nil || g == nil || g.repository == nil || g.policy == nil || !target.Valid() {
 		return nil, authz.ErrInvalid
 	}
 	active, ok := turn.(dgruntime.SteeringTurn)
 	if !ok {
 		return nil, dgruntime.ErrSteeringUnsupported
 	}
-	if err := repository.BindSteeringTurn(ctx, target); err != nil {
+	if err := g.repository.BindSteeringTurn(ctx, target); err != nil {
 		return nil, err
 	}
-	return &Session{target: target, turn: active, repository: repository, policy: policy}, nil
-}
-
-type Connection struct {
-	session   *Session
-	principal authn.Principal
-	id        string
-}
-
-// Connect receives the principal from the authentication boundary. A
-// reconnect gets its own client sequence and cannot inherit another actor.
-func (s *Session) Connect(principal authn.Principal) (*Connection, error) {
-	if s == nil || s.repository == nil || s.policy == nil || !s.target.Valid() || !principal.Valid() || !principal.AllowsIsolationDomain(s.target.IsolationDomainID) {
-		return nil, authz.ErrDenied
-	}
-	return &Connection{session: s, principal: principal, id: identity.New("con")}, nil
+	return &Session{target: target, turn: active, gateway: g}, nil
 }
 
 type Command struct {
@@ -66,55 +50,56 @@ type Command struct {
 
 // Recover looks up a command after disconnection or process loss. It requires
 // current entry authority but has no native handle and cannot reserve work.
-func Recover(ctx context.Context, repository *persistence.Repository, policy CurrentPolicy, target authz.SteeringTarget, principal authn.Principal, command Command) (persistence.SteeringReceipt, error) {
-	history := &Session{target: target, repository: repository, policy: policy}
-	connection, err := history.Connect(principal)
+func (g *Gateway) Recover(ctx context.Context, target authz.SteeringTarget, credential []byte, command Command) (persistence.SteeringReceipt, error) {
+	correlation := identity.New("cor")
+	principal, err := g.authenticate(ctx, target, correlation, credential)
 	if err != nil {
 		return persistence.SteeringReceipt{}, err
 	}
-	receipt, _, err := connection.admit(ctx, command, true)
+	history := &Session{target: target, gateway: g}
+	receipt, _, err := history.admit(ctx, principal, identity.New("con"), correlation, command)
 	return receipt, err
 }
 
-func (c *Connection) decide(ctx context.Context, request authz.SteeringRequest, phase authz.SteeringPhase) (authz.SteeringDecision, error) {
-	policy := c.session.policy(ctx, c.session.target)
-	return policy.Decide(ctx, c.principal, request, phase)
-}
-
-func (c *Connection) admit(ctx context.Context, command Command, readOnly bool) (persistence.SteeringReceipt, *persistence.SteeringReservation, error) {
-	if c == nil || c.session == nil || ctx == nil {
-		return persistence.SteeringReceipt{}, nil, authz.ErrInvalid
-	}
-	if err := ctx.Err(); err != nil {
-		return persistence.SteeringReceipt{}, nil, err
-	}
+func (s *Session) admit(ctx context.Context, principal authn.Principal, connectionID, correlation string, command Command) (persistence.SteeringReceipt, *persistence.SteeringReservation, error) {
 	if err := dgruntime.ValidateSteeringText(command.Text); err != nil {
 		return persistence.SteeringReceipt{}, nil, err
 	}
-	session := c.session
 	request := authz.SteeringRequest{
-		Target: session.target, ConnectionID: c.id, CommandID: command.ID, CorrelationID: identity.New("cor"),
+		Target: s.target, ConnectionID: connectionID, CommandID: command.ID, CorrelationID: correlation,
 		ExpectedVersion: command.ExpectedVersion, ClientSequence: command.ClientSequence,
 	}
-	entry, err := c.decide(ctx, request, authz.SteeringEntry)
+	policy := s.gateway.policy(ctx, s.target)
+	entry, err := policy.Decide(ctx, principal, request, authz.SteeringEntry)
 	if err != nil {
 		return persistence.SteeringReceipt{}, nil, err
 	}
 	digest := sha256.Sum256([]byte(command.Text))
-	return session.repository.AdmitSteering(ctx, entry, digest, readOnly)
+	return s.gateway.repository.AdmitSteering(ctx, entry, digest, s.turn == nil)
 }
 
-func (c *Connection) Steer(ctx context.Context, command Command) (persistence.SteeringReceipt, error) {
-	receipt, reservation, err := c.admit(ctx, command, false)
+func (c *Connection) Steer(ctx context.Context, credential []byte, command Command) (persistence.SteeringReceipt, error) {
+	correlation := identity.New("cor")
+	principal, err := c.authenticate(ctx, correlation, credential)
+	if err != nil {
+		return persistence.SteeringReceipt{}, err
+	}
+	session := c.session
+	receipt, reservation, err := session.admit(ctx, principal, c.id, correlation, command)
 	if err != nil || reservation == nil {
 		return receipt, err
 	}
 
-	session := c.session
 	// Never infer effect permission from entry. Admission can outlive a policy
 	// change and only the original controller can supply the second decision.
-	delivery, err := session.repository.AuthorizeSteeringEffect(ctx, reservation, func(ctx context.Context) (authz.SteeringDecision, error) {
-		return c.decide(ctx, receipt.Request, authz.SteeringEffect)
+	delivery, err := session.gateway.repository.AuthorizeSteeringEffect(ctx, reservation, func(ctx context.Context) (authz.SteeringDecision, error) {
+		policy := session.gateway.policy(ctx, session.target)
+		// Record a withheld effect if the controller disconnected during
+		// admission. Leaving a bare reservation would block everyone else.
+		if c.closed.Load() {
+			policy = nil
+		}
+		return policy.Decide(ctx, principal, receipt.Request, authz.SteeringEffect)
 	})
 	if err != nil {
 		if errors.Is(err, authz.ErrDenied) || errors.Is(err, authz.ErrUnavailable) {
@@ -129,7 +114,7 @@ func (c *Connection) Steer(ctx context.Context, command Command) (persistence.St
 	// not prevent the owner from recording the result.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := session.repository.AcknowledgeSteering(recordCtx, delivery); err != nil {
+	if err := session.gateway.repository.AcknowledgeSteering(recordCtx, delivery); err != nil {
 		return receipt, persistence.ErrSteeringUnknown
 	}
 	receipt.Status = persistence.SteeringAcknowledged

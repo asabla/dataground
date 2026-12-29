@@ -72,7 +72,11 @@ Each authenticated human or service principal needs an explicit allow at both `e
 
 ### Durable steering receipts
 
-The internal [controller](../../internal/interaction/steering.go) mediates steering for one owner-supplied active turn per platform session. The owner must supply the authenticated principal, trusted current policy source and exact binding between platform identifiers and the native handle. PostgreSQL schema 89 requires a published service revision and records that binding once. An ordinary invocation turn lacks the required capability. Another owner cannot rebind the same platform session after a restart.
+The internal [controller](../../internal/interaction/steering.go) mediates steering for one owner-supplied active turn per platform session. The owner must supply the underlying authenticator, trusted current policy source and exact binding between platform identifiers and the native handle. PostgreSQL schema 89 requires a published service revision and records that binding once. An ordinary invocation turn lacks the required capability. Another owner cannot rebind the same platform session after a restart.
+
+The internal gateway audits authentication when a connection opens, on every command including retries, and on receipt recovery. Command authentication and both authorization decisions share a correlation ID. A connection pins the principal ID and kind. It accepts a renewed credential for that identity and checks domain membership each time. It retains no bearer token. Failure to record authentication stops the command before admission.
+
+Closing a connection retires only that controller. If it disconnects during admission, the effect check records an unavailable decision and withholds delivery. Once that check has granted authority, the owner can still record an acknowledgement after disconnect. Other controllers remain independent.
 
 A connection gets a server-generated ID. Its first command uses client sequence 1. The session starts at version 0. A new command must use the next client sequence and the current session version. The journal serializes admission on the session row. A numbered reservation advances the session version by one and consumes that client sequence. A competing writer sees a conflict or an unconfirmed delivery. The journal stores a SHA-256 digest of the exact text for replay matching. Treat this digest as sensitive metadata. Neither the decision records nor the receipts contain the text.
 
@@ -84,9 +88,9 @@ The owner resolves policy at entry and again under the revision lock before deli
 | `withheld` | The effect decision denied delivery or could not establish permission. A later grant requires a new command. |
 | `unknown` | The command was reserved and has no definitive recorded result. This includes in-flight work, process loss and failed acknowledgement storage. Further steering stays blocked. |
 
-After reconnect, exact replay requires current entry permission and the original actor, command ID, client sequence, expected version and text. It preserves the original receipt attribution. A new connection starts its own sequence for new commands. `interaction.Recover` reads a receipt without a native handle and cannot reserve or issue work. There is no automatic retry or operator override for an unknown result. Downgrade refuses to discard retained steering history.
+After reconnect, exact replay requires current entry permission and the original actor, command ID, client sequence, expected version and text. It preserves the original receipt attribution. A new connection starts its own sequence for new commands. `Gateway.Recover` reads a receipt without a native handle and cannot reserve or issue work. There is no automatic retry or operator override for an unknown result. Downgrade refuses to discard retained steering history.
 
-[PostgreSQL integration tests](../../internal/persistence/session_steering_integration_test.go) use a synthetic turn. The journal orders steering commands only. Public session creation, authenticated connection management, owner leases, handoff across turns, a shared event stream for all command types, controlled recovery of ambiguous effects and public steering remain outstanding. This path is separate from the governed invocation worker.
+[PostgreSQL integration tests](../../internal/persistence/session_steering_integration_test.go) use a synthetic turn. The journal orders steering commands only. Public session creation, transport integration, owner leases, handoff across turns, a shared event stream for all command types, controlled recovery of ambiguous effects and public steering remain outstanding. This path is separate from the governed invocation worker.
 
 ## Sequential Codex turns
 
