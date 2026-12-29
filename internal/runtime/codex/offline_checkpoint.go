@@ -47,12 +47,15 @@ func (OfflineCheckpoint) GoString() string { return "[offline checkpoint]" }
 
 type offlineProcess struct {
 	execution.RuntimeSession
-	exited chan struct{}
+	exited      chan struct{}
+	unconfirmed bool
 }
 
 func (p *offlineProcess) Wait() error {
 	defer close(p.exited)
-	return p.RuntimeSession.Wait()
+	err := p.RuntimeSession.Wait()
+	p.unconfirmed = errors.Is(err, ErrStartupUnconfirmed)
+	return err
 }
 
 // OfflineSession is restricted to synthetic read-only fixture workloads.
@@ -60,7 +63,7 @@ func (p *offlineProcess) Wait() error {
 type OfflineSession struct {
 	session *Session
 	scope   OfflineScope
-	exited  <-chan struct{}
+	process *offlineProcess
 	prior   *offlineContinuation
 }
 
@@ -93,7 +96,7 @@ func openOfflineSession(ctx context.Context, transport execution.RuntimeSession,
 	}
 	session.prepared = true
 	session.options = dgruntime.StartRequest{WorkingDir: scope.WorkingDir, Model: offlineModel, ApprovalMode: dgruntime.ApprovalLocked, SandboxMode: dgruntime.SandboxReadOnly, QuestionMode: dgruntime.QuestionDisabled}
-	offline := &OfflineSession{session: session, scope: scope, exited: process.exited, prior: prior}
+	offline := &OfflineSession{session: session, scope: scope, process: process, prior: prior}
 	if err := offline.openThread(ctx, prior); err != nil {
 		_ = session.Close()
 		return nil, err
@@ -269,7 +272,10 @@ func (s *OfflineSession) Checkpoint(ctx context.Context) (OfflineCheckpoint, err
 	select {
 	case <-ctx.Done():
 		return OfflineCheckpoint{}, ctx.Err()
-	case <-s.exited:
+	case <-s.process.exited:
+		if s.process.unconfirmed {
+			return OfflineCheckpoint{}, ErrCheckpoint
+		}
 	}
 	return OfflineCheckpoint{state: &offlineContinuation{scope: s.scope, thread: threadID, rollout: thread.Path, turns: session.turns, history: historyDigest(thread.Turns)}}, nil
 }

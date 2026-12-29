@@ -14,13 +14,14 @@ import (
 
 	"github.com/asabla/dataground/internal/authn"
 	"github.com/asabla/dataground/internal/authz"
+	"github.com/asabla/dataground/internal/execution"
 	"github.com/asabla/dataground/internal/identity"
 	"github.com/asabla/dataground/internal/persistence"
 	dgruntime "github.com/asabla/dataground/internal/runtime"
 	"github.com/asabla/dataground/internal/runtime/codex"
 )
 
-// The parent retains only external configuration. Each child has its own Go
+// The parent owns the replacement process. Each supervisor has its own Go
 // heap, database pool and credentials. The synthetic home is disposable.
 type supervisorFixture struct {
 	Scope           codex.OfflineScope
@@ -88,11 +89,14 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(mode string) {
+	childFor := func(mode string) *exec.Cmd {
 		child := exec.CommandContext(ctx, executable, "-test.run=^TestNativeCodexDurableCheckpoint$")
 		child.Env = []string{"PATH=/usr/bin:/bin", "DATAGROUND_TEST_CHECKPOINT_DATABASE_URL=" + url, "DATAGROUND_TEST_CODEX_SESSION_BINARY=" + binary, "DATAGROUND_CHECKPOINT_CHILD=" + mode}
 		child.Stdin = bytes.NewReader(input)
-		if out, err := child.CombinedOutput(); err != nil {
+		return child
+	}
+	run := func(mode string) {
+		if out, err := childFor(mode).CombinedOutput(); err != nil {
 			t.Fatalf("supervisor %s: %v %s", mode, err, out)
 		}
 	}
@@ -110,7 +114,41 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	if err := os.RemoveAll(workspace); err != nil {
 		t.Fatal(err)
 	}
-	run("restore")
+	var launched *nativeSessionProcess
+	owner, err := codex.NewOfflineProcessOwner(fixture.Scope, fixture.CheckpointID, func(ctx context.Context) (execution.RuntimeSession, error) {
+		if launched != nil || nativeBinaryDigest(t, binary) != fixture.Scope.RuntimeDigest {
+			t.Fatal("duplicate launch or runtime drift")
+		}
+		launched, _, _ = launchNativeFixture(t, ctx, binary, root)
+		return launched, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	// Close the supervisor's reply pipe before it can receive the launch
+	// acknowledgement. Wait for that entire process to exit before observing.
+	serveSupervisor(t, ctx, owner, childFor("restore"), true)
+	if launched == nil {
+		t.Fatal("missing launch")
+	}
+	select {
+	case <-launched.done:
+		t.Fatal("native transport did not survive launcher loss")
+	default:
+	}
+	serveSupervisor(t, ctx, owner, childFor("observe"), false)
+	launched.input.mu.Lock()
+	valid := launched.input.initializations == 1 && launched.input.resumes == 1 && launched.input.threads == 0 && launched.input.turns == 1
+	launched.input.mu.Unlock()
+	if !valid {
+		t.Fatal("native input replay or duplicate resume")
+	}
+	select {
+	case <-launched.done:
+	default:
+		t.Fatal("native process still running")
+	}
 	if got, err := os.ReadFile(path); err != nil || string(got) != "original" {
 		t.Fatal("workspace was not reconstructed")
 	}
@@ -183,54 +221,37 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		}
 		return
 	}
-	launcher := &lostLaunchReply{t: t, binary: binary, root: root}
-	session, err := vault.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
-	if mode == "occupied" || mode == "drift" || mode == "replay" {
+	var launcher codex.OfflineLauncher = rejectLauncher{t}
+	if mode == "restore" || mode == "observe" {
+		launcher = codex.NewOfflinePipeLauncher(os.NewFile(3, "request"), os.NewFile(4, "response"), os.NewFile(5, "exit"))
+	}
+	if mode != "observe" {
+		session, err := vault.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
 		want := codex.ErrCheckpoint
-		if mode == "replay" {
+		switch mode {
+		case "replay":
 			want = persistence.ErrCheckpointUnavailable
+		case "restore":
+			want = codex.ErrStartupUnconfirmed
+		case "occupied", "drift":
+		default:
+			t.Fatal("unknown fixture mode")
 		}
-		if !errors.Is(err, want) || session != nil || launcher.launches != 0 {
-			t.Fatal("unsafe native launch", err)
+		if !errors.Is(err, want) || session != nil {
+			t.Fatal("unexpected startup result", err)
 		}
 		return
 	}
-	if !errors.Is(err, codex.ErrStartupUnconfirmed) || session != nil || mode != "restore" || launcher.launches != 1 {
-		t.Fatal("ambiguous launch", err)
-	}
-	// Only the fixture launcher retains the unused native process. The
-	// replacement has to find the launch through another database connection.
-	pool.Close()
-	replacement, err := persistence.OpenPool(ctx, url)
-	if err != nil {
-		t.Fatal("open observing pool")
-	}
-	defer replacement.Close()
-	observer, err := persistence.NewOfflineCheckpointStore(persistence.NewRepository(replacement), actor, func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return policy }, f.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fresh := codex.NewWorkspaceVault(observer.WithNativeHistory())
-	if retry, err := fresh.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher); retry != nil || !errors.Is(err, codex.ErrCheckpoint) {
+	if retry, err := vault.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], rejectLauncher{t}); retry != nil || !errors.Is(err, codex.ErrCheckpoint) {
 		t.Fatal("retried ambiguous native launch", err)
 	}
-	session, err = fresh.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
+	session, err := vault.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
 	if err != nil {
 		t.Fatal("attach observed native process", err)
 	}
 	defer session.Close()
-	if replay, err := fresh.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher); replay != nil || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
+	if replay, err := vault.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], rejectLauncher{t}); replay != nil || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
 		t.Fatal("replayed native attachment", err)
-	}
-	if launcher.launches != 1 || launcher.takes != 1 {
-		t.Fatal("repeated process acquisition")
-	}
-	native := launcher.native
-	native.input.mu.Lock()
-	valid := native.input.resumes == 1 && native.input.threads == 0 && native.input.turns == 0
-	native.input.mu.Unlock()
-	if !valid {
-		t.Fatal("supervisor replayed input")
 	}
 	writeSessionFixture(t, filepath.Join(root, "response.sse"), 2, "Synthetic response two.")
 	next, err := session.StartTurn(ctx, dgruntime.StartRequest{Prompt: "Synthetic turn two", Model: "gpt-5.4", WorkingDir: f.Scope.WorkingDir})
@@ -240,28 +261,48 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	observeNativeSessionTurn(t, ctx, next)
 }
 
-type lostLaunchReply struct {
-	t               *testing.T
-	binary, root    string
-	native          *nativeSessionProcess
-	ref             codex.OfflineLaunch
-	launches, takes int
+type rejectLauncher struct{ t *testing.T }
+
+func (l rejectLauncher) Launch(context.Context, codex.OfflineLaunch) (codex.OfflineTransport, error) {
+	l.t.Fatal("unexpected launch")
+	return codex.OfflineTransport{}, nil
 }
 
-func (l *lostLaunchReply) Launch(ctx context.Context, ref codex.OfflineLaunch) (codex.OfflineTransport, error) {
-	l.launches++
-	if l.launches != 1 || ref.AttemptID == "" || ref.Binding == ([32]byte{}) || !ref.Target.Valid() {
-		l.t.Fatal("invalid launch")
-	}
-	l.native, _, _ = launchNativeFixture(l.t, ctx, l.binary, l.root)
-	l.ref = ref
-	return codex.OfflineTransport{}, context.DeadlineExceeded
+func (l rejectLauncher) Take(context.Context, codex.OfflineLaunch) (codex.OfflineTransport, error) {
+	l.t.Fatal("unexpected attachment")
+	return codex.OfflineTransport{}, nil
 }
 
-func (l *lostLaunchReply) Take(_ context.Context, ref codex.OfflineLaunch) (codex.OfflineTransport, error) {
-	l.takes++
-	if l.takes != 1 || l.ref != ref || l.native == nil {
-		l.t.Fatal("invalid transport observation")
+func serveSupervisor(t *testing.T, ctx context.Context, owner *codex.OfflineProcessOwner, cmd *exec.Cmd, loseReply bool) {
+	t.Helper()
+	pipe := func() (*os.File, *os.File) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+		return r, w
 	}
-	return codex.OfflineTransport{Launch: l.ref, Session: l.native}, nil
+	request, send := pipe()
+	receive, reply := pipe()
+	wait, exit := pipe()
+	cmd.ExtraFiles = []*os.File{send, receive, wait}
+	var log bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &log, &log
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = send.Close()
+	_ = receive.Close()
+	_ = wait.Close()
+	if loseReply {
+		_ = reply.Close()
+	}
+	err := owner.Serve(ctx, request, reply, exit)
+	if childErr := cmd.Wait(); childErr != nil {
+		t.Fatal("supervisor failed", childErr, log.String())
+	}
+	if (loseReply && !errors.Is(err, codex.ErrStartupUnconfirmed)) || (!loseReply && err != nil) {
+		t.Fatal("owner failed", err)
+	}
 }
