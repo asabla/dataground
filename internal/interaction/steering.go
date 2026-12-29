@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"sync/atomic"
 	"time"
 
 	"github.com/asabla/dataground/internal/authn"
@@ -25,7 +24,7 @@ type Session struct {
 	turn    dgruntime.BoundSteeringTurn
 	owner   persistence.SteeringOwner
 	gateway *Gateway
-	retired *atomic.Bool
+	lease   *leaseState
 }
 
 // Bind requires the owner to supply the exact platform target and live turn.
@@ -41,14 +40,18 @@ func (g *Gateway) Bind(ctx context.Context, target authz.SteeringTarget, turn dg
 	if err := g.repository.BindSteeringTurn(ctx, target, owner, active.SteeringBinding()); err != nil {
 		return nil, err
 	}
-	return &Session{target: target, turn: active, owner: owner, gateway: g, retired: new(atomic.Bool)}, nil
+	return &Session{target: target, turn: active, owner: owner, gateway: g, lease: newLeaseState()}, nil
 }
 
 // Heartbeat must be driven by the worker, independently of controller traffic.
 func (s *Session) Heartbeat(ctx context.Context) (time.Time, error) {
-	if s == nil || s.turn == nil {
+	if ctx == nil || s == nil || s.turn == nil {
 		return time.Time{}, authz.ErrInvalid
 	}
+	if err := s.lease.enter(ctx); err != nil {
+		return time.Time{}, err
+	}
+	defer s.lease.leave()
 	return s.gateway.repository.RenewSteeringOwner(ctx, s.target, s.owner)
 }
 
@@ -81,6 +84,9 @@ func (s *Session) admit(ctx context.Context, principal authn.Principal, connecti
 		ExpectedVersion: command.ExpectedVersion, ClientSequence: command.ClientSequence,
 	}
 	policy := s.gateway.policy(ctx, s.target)
+	if s.lease != nil && s.lease.stopped.Load() {
+		return persistence.SteeringReceipt{}, nil, ErrDisconnected
+	}
 	entry, err := policy.Decide(ctx, principal, request, authz.SteeringEntry)
 	if err != nil {
 		return persistence.SteeringReceipt{}, nil, err
@@ -107,7 +113,7 @@ func (c *Connection) Steer(ctx context.Context, credential []byte, command Comma
 		policy := session.gateway.policy(ctx, session.target)
 		// Record a withheld effect if the controller disconnected during
 		// admission. Leaving a bare reservation would block everyone else.
-		if c.closed.Load() {
+		if c.closed.Load() || session.lease.stopped.Load() {
 			policy = nil
 		}
 		return policy.Decide(ctx, principal, receipt.Request, authz.SteeringEffect)
@@ -120,7 +126,7 @@ func (c *Connection) Steer(ctx context.Context, credential []byte, command Comma
 	}
 	// Permission is already recorded. Losing the lease here must leave
 	// the receipt ambiguous, just like losing the worker during delivery.
-	if err := session.gateway.repository.CheckSteeringOwner(ctx, session.target, session.owner); err != nil {
+	if err := session.gateway.repository.CheckSteeringOwner(ctx, session.target, session.owner); err != nil || session.lease.stopped.Load() {
 		return receipt, persistence.ErrSteeringUnknown
 	}
 	if err := session.turn.Steer(ctx, command.Text); err != nil {

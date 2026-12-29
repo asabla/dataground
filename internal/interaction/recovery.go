@@ -2,7 +2,6 @@ package interaction
 
 import (
 	"context"
-	"sync/atomic"
 
 	"github.com/asabla/dataground/internal/authz"
 	"github.com/asabla/dataground/internal/persistence"
@@ -30,9 +29,9 @@ func (g *Gateway) Reclaim(ctx context.Context, recovery persistence.SteeringReco
 	if err != nil {
 		return ReclaimedTurn{}, err
 	}
-	session := &Session{target: recovery.Target, turn: handle, owner: owner, gateway: g, retired: new(atomic.Bool)}
+	session := &Session{target: recovery.Target, turn: handle, owner: owner, gateway: g, lease: newLeaseState()}
 	if retirement != nil {
-		session.retired.Store(true)
+		session.lease.retire()
 		return ReclaimedTurn{Retired: &RetiredTurn{previous: session, retirement: retirement}}, nil
 	}
 	return ReclaimedTurn{Active: session}, nil
