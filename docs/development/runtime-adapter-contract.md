@@ -153,7 +153,15 @@ Schema 93 adds an internal [checkpoint store](../../internal/persistence/offline
 
 Each request passes through audited authentication. The [checkpoint policy](../../internal/authz/checkpoint.go) grants separate `saveCheckpoint` and `restoreCheckpoint` actions on `DataGround::SessionCheckpoint`. Resolve the current policy for the exact target at entry and again at effect, after preparation or verification. Cedar receives `isolationDomainID`, `sessionID` and `phase`. Steering grants cannot authorize a checkpoint. The policy resolver must return promptly without waiting on the storage transaction.
 
-Save retries require identical content and binding. A successful restore commits the effect decision and unique consumption receipt before releasing any bytes. A lost commit reply can therefore leave a checkpoint consumed without a usable result. Never retry by creating a second checkpoint identity. A failed authentication, policy check, decryption or audit write cannot release data. Existing records block downgrade. This offline store has no public endpoint, key rotation service or deletion policy.
+Save retries require identical content and binding. A successful restore commits the effect decision and unique consumption receipt before releasing any bytes. A lost commit reply can therefore leave a checkpoint consumed without a usable result. Never retry by creating a second checkpoint identity. A failed authentication, policy check, decryption or audit write cannot release data. Existing records block downgrade. This offline store has no public endpoint.
+
+### Offline checkpoint retention and key rotation
+
+New checkpoints expire 24 hours after the database save by default. Configure a positive key generation, independent random 32-byte keys and a lifetime of at least one second with `NewRotatingCheckpointStore`. The generation and absolute expiry are authenticated with the encrypted payload. An identical retry preserves both. Expiry blocks further reads and startup claims, including pending launches. It cannot revoke previously released bytes or stop a running process.
+
+Keep keys outside PostgreSQL. Introduce a new active generation with the previous keys available for reads, drain old writers and retire each read key once its checkpoints are no longer needed. After the first committed save under the new generation, older writers cannot create checkpoints in that isolation domain. Changing key material in place or reusing it for another recorded generation is rejected. Migration 98 preserves older records under generation one with their original associated data and no assigned expiry. Account for these separately before withdrawing the original key.
+
+A separate `dataground.offline-checkpoint-purge/v1` policy must authorize `purgeExpiredCheckpoint` at entry and effect for the exact target. An operator can call `PurgeExpiredCheckpoint` after expiry without the original key. It clears the encrypted column once and preserves the identifier, generation, expiry and linked decisions to prevent replay. Scheduling, key distribution and disposal of database backups, WAL and physical storage remain operator responsibilities.
 
 ### Recovery with a replacement supervisor
 

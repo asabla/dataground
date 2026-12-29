@@ -18,9 +18,12 @@ const HistoryCheckpointContract = "dataground.offline-checkpoint/v3"
 
 const OwnerRecoveryContract = "dataground.offline-owner-recovery/v1"
 
+const CheckpointPurgeContract = "dataground.offline-checkpoint-purge/v1"
+
 type CheckpointAction string
 
 const (
+	PurgeExpiredCheckpoint     CheckpointAction = "purgeExpiredCheckpoint"
 	ReplaceOfflineOwner        CheckpointAction = "replaceOfflineOwner"
 	SaveHistoryCheckpoint      CheckpointAction = "saveHistoryCheckpoint"
 	RestoreHistoryCheckpoint   CheckpointAction = "restoreHistoryCheckpoint"
@@ -32,6 +35,8 @@ const (
 
 func (a CheckpointAction) Contract() string {
 	switch a {
+	case PurgeExpiredCheckpoint:
+		return CheckpointPurgeContract
 	case ReplaceOfflineOwner:
 		return OwnerRecoveryContract
 	case SaveHistoryCheckpoint, RestoreHistoryCheckpoint:
@@ -83,6 +88,10 @@ func NewHistoryCheckpointPolicy(target CheckpointTarget, id string, source []byt
 // Owner replacement requires an independent grant even for the original actor.
 func NewOwnerRecoveryPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
 	return newCheckpointPolicy(OwnerRecoveryContract, target, id, source)
+}
+
+func NewCheckpointPurgePolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
+	return newCheckpointPolicy(CheckpointPurgeContract, target, id, source)
 }
 
 func newCheckpointPolicy(contract string, target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
