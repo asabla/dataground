@@ -3,7 +3,6 @@ package interaction
 import (
 	"context"
 	"errors"
-	"sync/atomic"
 
 	"github.com/asabla/dataground/internal/authz"
 	"github.com/asabla/dataground/internal/persistence"
@@ -20,6 +19,9 @@ type RetiredTurn struct {
 func (s *Session) Retire(ctx context.Context, expectedVersion int64) (*RetiredTurn, error) {
 	if ctx == nil || s == nil || s.turn == nil || expectedVersion < 0 {
 		return nil, authz.ErrInvalid
+	}
+	if s.lease.stopped.Load() {
+		return nil, ErrDisconnected
 	}
 	err := s.turn.Wait(ctx)
 	if ctx.Err() != nil {
@@ -39,11 +41,15 @@ func (s *Session) Retire(ctx context.Context, expectedVersion int64) (*RetiredTu
 	if len(s.turn.Events()) != 0 {
 		return nil, dgruntime.ErrTurnEventsPending
 	}
+	if err := s.lease.enter(ctx); err != nil {
+		return nil, err
+	}
+	defer s.lease.leave()
 	retirement, err := s.gateway.repository.RetireSteeringTurn(ctx, s.target, expectedVersion, outcome, s.owner)
 	if err != nil {
 		return nil, err
 	}
-	s.retired.Store(true)
+	s.lease.retire()
 	return &RetiredTurn{previous: s, retirement: retirement}, nil
 }
 
@@ -65,5 +71,5 @@ func (r *RetiredTurn) AttachNext(ctx context.Context, turnID string, next dgrunt
 	if err != nil {
 		return nil, err
 	}
-	return &Session{target: target, turn: successor, owner: owner, gateway: gateway, retired: new(atomic.Bool)}, nil
+	return &Session{target: target, turn: successor, owner: owner, gateway: gateway, lease: newLeaseState()}, nil
 }
