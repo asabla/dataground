@@ -49,6 +49,25 @@ func (o *OfflineProcessOwner) Close() error {
 	return session.Close()
 }
 
+// Retire permanently withdraws a retained launch. A trusted supervisor
+// must independently join the native process before using this identity
+// as evidence. Closing a transport alone does not establish process exit.
+func (o *OfflineProcessOwner) Retire() (OfflineLaunch, error) {
+	if !o.mu.TryLock() {
+		return OfflineLaunch{}, ErrStartupUnconfirmed
+	}
+	defer o.mu.Unlock()
+	if o.retained == nil || o.start != nil {
+		return OfflineLaunch{}, ErrStartupUnconfirmed
+	}
+	session := o.retained
+	o.retained = nil
+	if err := session.Close(); err != nil {
+		return OfflineLaunch{}, ErrStartupUnconfirmed
+	}
+	return o.ref, nil
+}
+
 type ownerRequest struct {
 	Action string
 	Ref    OfflineLaunch

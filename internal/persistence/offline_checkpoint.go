@@ -24,11 +24,13 @@ type CurrentCheckpointPolicy func(context.Context, authz.CheckpointTarget) *auth
 // The operator supplies a separate high-entropy key outside PostgreSQL.
 // The envelope uses AES-256-GCM with a fresh library-generated nonce.
 type OfflineCheckpointStore struct {
-	history bool
-	repo    *Repository
-	auth    *authn.AuditedAuthenticator
-	policy  CurrentCheckpointPolicy
-	aead    cipher.AEAD
+	ownerPolicy  CurrentCheckpointPolicy
+	ownerStopped OwnerStopped
+	history      bool
+	repo         *Repository
+	auth         *authn.AuditedAuthenticator
+	policy       CurrentCheckpointPolicy
+	aead         cipher.AEAD
 }
 
 func NewOfflineCheckpointStore(repo *Repository, authenticator authn.Authenticator, policy CurrentCheckpointPolicy, key [32]byte) (*OfflineCheckpointStore, error) {
@@ -106,7 +108,18 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 	}
 	defer tx.Rollback(ctx)
 	t := a.target
-	policy := s.policy(ctx, t)
+	// Serialize attachment and replacement before taking a fresh snapshot
+	// of the current attempt and re-evaluating the effect policy.
+	if phase == authz.CheckpointEffect && (a.action == authz.RestoreHistoryCheckpoint || a.action == authz.ReplaceOfflineOwner) {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM offline_checkpoints WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 FOR UPDATE`, t.IsolationDomainID, t.SessionID, t.CheckpointID); err != nil {
+			return err
+		}
+	}
+	resolve := s.policy
+	if a.action == authz.ReplaceOfflineOwner {
+		resolve = s.ownerPolicy
+	}
+	policy := resolve(ctx, t)
 	outcome, descriptor := policy.Decide(ctx, a.actor, t, a.action, phase)
 	_, err = tx.Exec(ctx, `INSERT INTO offline_checkpoint_decisions
 		(isolation_domain_id,session_id,checkpoint_id,correlation_id,phase,action,actor_id,actor_kind,policy_contract,policy_set_id,policy_digest,outcome)

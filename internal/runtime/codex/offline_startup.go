@@ -12,6 +12,7 @@ import (
 // commits a unique launch before releasing the archive, then a unique attachment
 // before releasing the continuation. Observation never releases either.
 type WorkspaceStartupStore interface {
+	ReplaceWorkspaceStartup(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error), string) (string, error)
 	BeginWorkspaceStartup(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, string, error)
 	PendingWorkspaceStartup(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) (string, error)
 	ClaimWorkspaceStartup(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error), string) ([]byte, error)
@@ -65,6 +66,27 @@ func (v *OfflineVault) StartWorkspaceRestore(ctx context.Context, scope OfflineS
 		return nil, ErrCheckpoint
 	}
 	return v.attach(ctx, scope, target, credential, attempt, launcher.Launch)
+}
+
+// ReplaceStoppedOwner requires the trusted deployment to have fenced the
+// original launch. It reuses the already installed private home and workspace.
+func (v *OfflineVault) ReplaceStoppedOwner(ctx context.Context, scope OfflineScope, id string, credential []byte, launcher OfflineLauncher) (*OfflineSession, error) {
+	t := scope.target(id)
+	if ctx == nil || v == nil || !v.history || v.startup == nil || launcher == nil || !t.Valid() || !canonicalParent(scope.WorkingDir) {
+		return nil, ErrCheckpoint
+	}
+	previous, err := v.startup.PendingWorkspaceStartup(ctx, t, credential, scope.binding)
+	if err != nil {
+		return nil, err
+	}
+	next, err := v.startup.ReplaceWorkspaceStartup(ctx, t, credential, scope.binding, previous)
+	if err != nil {
+		return nil, err
+	}
+	if next == previous {
+		return nil, ErrCheckpoint
+	}
+	return v.attach(ctx, scope, t, credential, next, launcher.Launch)
 }
 
 // ObserveWorkspaceRestore can be called from a replacement supervisor.

@@ -123,3 +123,19 @@ func TestOfflineOwnerRejectsIncompleteControl(t *testing.T) {
 		}
 	}
 }
+
+func TestOfflineOwnerRetirementFencesUnusedTransport(t *testing.T) {
+	ref := OfflineLaunch{AttemptID: identity.New("cor")}
+	native := &queueSession{}
+	owner := &OfflineProcessOwner{ref: ref, retained: native}
+	got, err := owner.Retire()
+	if err != nil || got != ref || !native.closed.Load() {
+		t.Fatal("did not withdraw retained launch", err)
+	}
+	if got, err := owner.Retire(); got != (OfflineLaunch{}) || !errors.Is(err, ErrStartupUnconfirmed) {
+		t.Fatal("missing process treated as stopped")
+	}
+	if owner.start != nil || owner.retained != nil {
+		t.Fatal("retired owner can still launch or transfer")
+	}
+}
