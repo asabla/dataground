@@ -200,3 +200,13 @@ func TestInboundByteReservationsRemainBoundedUnderConcurrentRelease(t *testing.T
 		t.Fatal("reservation leaked")
 	}
 }
+
+func TestSteeringSuccessorRejectsAnotherSession(t *testing.T) {
+	prior, _ := queueFixture()
+	next, _ := queueFixture()
+	next.active = next
+	next.sessionIndex = 1
+	if (&sessionTurn{Client: next}).Follows(&sessionTurn{Client: prior}) {
+		t.Fatal("matching native ids on different transports permitted handoff")
+	}
+}

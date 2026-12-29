@@ -23,6 +23,13 @@ type SteeringTurn interface {
 	Steer(context.Context, string) error
 }
 
+// SteeringSuccessor lets an owner verify the immediate successor on the
+// same runtime session without exporting native routing identifiers.
+type SteeringSuccessor interface {
+	SteeringTurn
+	Follows(previous SteeringTurn) bool
+}
+
 // Steer never substitutes a prompt, interruption or retry for unsupported input.
 func Steer(ctx context.Context, turn Turn, text string) error {
 	steering, ok := turn.(SteeringTurn)

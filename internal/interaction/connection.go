@@ -68,9 +68,15 @@ func (s *Session) Connect(ctx context.Context, credential []byte) (*Connection, 
 	if s == nil || s.turn == nil {
 		return nil, authz.ErrInvalid
 	}
+	if s.retired.Load() {
+		return nil, ErrDisconnected
+	}
 	principal, err := s.gateway.authenticate(ctx, s.target, identity.New("cor"), credential)
 	if err != nil {
 		return nil, err
+	}
+	if s.retired.Load() {
+		return nil, ErrDisconnected
 	}
 	return &Connection{session: s, actorID: principal.ID(), actorKind: principal.Kind(), id: identity.New("con"), closed: new(atomic.Bool)}, nil
 }
@@ -84,7 +90,7 @@ func (c *Connection) Close() {
 }
 
 func (c *Connection) authenticate(ctx context.Context, correlation string, credential []byte) (authn.Principal, error) {
-	if c == nil || c.session == nil || c.closed.Load() {
+	if c == nil || c.session == nil || c.closed.Load() || c.session.retired.Load() {
 		return authn.Principal{}, ErrDisconnected
 	}
 	principal, err := c.session.gateway.authenticate(ctx, c.session.target, correlation, credential)

@@ -21,8 +21,11 @@ import (
 
 type syntheticSteeringTurn struct {
 	dgruntime.Turn
-	calls atomic.Int32
-	send  func(context.Context, string) error
+	previous dgruntime.SteeringTurn
+	events   chan dgruntime.Event
+	terminal error
+	calls    atomic.Int32
+	send     func(context.Context, string) error
 }
 
 func (turn *syntheticSteeringTurn) Steer(ctx context.Context, text string) error {
