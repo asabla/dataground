@@ -13,6 +13,7 @@ import (
 	"github.com/asabla/dataground/internal/authn"
 	"github.com/asabla/dataground/internal/authz"
 	"github.com/asabla/dataground/internal/identity"
+	"github.com/asabla/dataground/internal/workspace"
 )
 
 // Collapse missing, altered and already consumed objects into one safe error.
@@ -91,7 +92,7 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 	_, err = tx.Exec(ctx, `INSERT INTO offline_checkpoint_decisions
 		(isolation_domain_id,session_id,checkpoint_id,correlation_id,phase,action,actor_id,actor_kind,policy_contract,policy_set_id,policy_digest,outcome)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),$12)`,
-		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, a.action, a.actor.ID(), a.actor.Kind(), authz.CheckpointContract, descriptor.PolicySetID, descriptor.Digest, outcome)
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, a.action, a.actor.ID(), a.actor.Kind(), a.action.Contract(), descriptor.PolicySetID, descriptor.Digest, outcome)
 	if err != nil {
 		return err
 	}
@@ -123,16 +124,26 @@ func (a checkpointAttempt) associatedData(binding [32]byte) ([]byte, error) {
 		Version string
 		Target  authz.CheckpointTarget
 		Binding [32]byte
-	}{authz.CheckpointContract, a.target, binding})
+	}{a.action.Contract(), a.target, binding})
 }
 
 // Save takes ownership of the private buffer returned by prepare. A lost
 // commit reply can be retried with the identical binding and continuation.
 func (s *OfflineCheckpointStore) Save(ctx context.Context, target authz.CheckpointTarget, credential []byte, prepare func(context.Context) ([32]byte, []byte, error)) error {
+	return s.save(ctx, target, credential, authz.SaveCheckpoint, prepare)
+}
+
+// The v2 envelope contains a length-prefixed continuation and the normalized
+// archive. One authenticated write makes their lifetimes indivisible.
+func (s *OfflineCheckpointStore) SaveWorkspaceCheckpoint(ctx context.Context, target authz.CheckpointTarget, credential []byte, prepare func(context.Context) ([32]byte, []byte, error)) error {
+	return s.save(ctx, target, credential, authz.SaveWorkspaceCheckpoint, prepare)
+}
+
+func (s *OfflineCheckpointStore) save(ctx context.Context, target authz.CheckpointTarget, credential []byte, action authz.CheckpointAction, prepare func(context.Context) ([32]byte, []byte, error)) error {
 	if prepare == nil {
 		return authz.ErrInvalid
 	}
-	attempt, err := s.enter(ctx, target, credential, authz.SaveCheckpoint)
+	attempt, err := s.enter(ctx, target, credential, action)
 	if err != nil {
 		return err
 	}
@@ -141,7 +152,11 @@ func (s *OfflineCheckpointStore) Save(ctx context.Context, target authz.Checkpoi
 	if err != nil {
 		return err
 	}
-	if len(plain) == 0 || len(plain) > 4096 {
+	limit := 4096
+	if action == authz.SaveWorkspaceCheckpoint {
+		limit += 4 + workspace.MaximumArchiveBytes
+	}
+	if len(plain) == 0 || len(plain) > limit {
 		return authz.ErrInvalid
 	}
 	aad, err := attempt.associatedData(binding)
@@ -151,13 +166,13 @@ func (s *OfflineCheckpointStore) Save(ctx context.Context, target authz.Checkpoi
 	sealed := s.aead.Seal(nil, nil, plain, aad)
 	return s.authorize(ctx, attempt, authz.CheckpointEffect, func(tx pgx.Tx) error {
 		result, err := tx.Exec(ctx, `INSERT INTO offline_checkpoints
-		(isolation_domain_id,session_id,checkpoint_id,correlation_id,envelope)
-		VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
-			target.IsolationDomainID, target.SessionID, target.CheckpointID, attempt.correlation, sealed)
+		(isolation_domain_id,session_id,checkpoint_id,correlation_id,envelope,contract)
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+			target.IsolationDomainID, target.SessionID, target.CheckpointID, attempt.correlation, sealed, action.Contract())
 		if err != nil || result.RowsAffected() == 1 {
 			return err
 		}
-		previous, err := s.open(ctx, tx, target, aad)
+		previous, err := s.open(ctx, tx, attempt, aad)
 		if err != nil {
 			return err
 		}
@@ -169,11 +184,12 @@ func (s *OfflineCheckpointStore) Save(ctx context.Context, target authz.Checkpoi
 	})
 }
 
-func (s *OfflineCheckpointStore) open(ctx context.Context, tx pgx.Tx, target authz.CheckpointTarget, aad []byte) ([]byte, error) {
+func (s *OfflineCheckpointStore) open(ctx context.Context, tx pgx.Tx, attempt checkpointAttempt, aad []byte) ([]byte, error) {
+	target := attempt.target
 	var envelope []byte
 	err := tx.QueryRow(ctx, `SELECT envelope FROM offline_checkpoints
-		WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3`,
-		target.IsolationDomainID, target.SessionID, target.CheckpointID).Scan(&envelope)
+		WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 AND contract=$4`,
+		target.IsolationDomainID, target.SessionID, target.CheckpointID, attempt.action.Contract()).Scan(&envelope)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrCheckpointUnavailable
 	}
@@ -190,10 +206,18 @@ func (s *OfflineCheckpointStore) open(ctx context.Context, tx pgx.Tx, target aut
 // Consume releases the private buffer only to the transaction that committed
 // consumption. A missing commit reply must never release a second copy.
 func (s *OfflineCheckpointStore) Consume(ctx context.Context, target authz.CheckpointTarget, credential []byte, verify func(context.Context) ([32]byte, error)) ([]byte, error) {
+	return s.consume(ctx, target, credential, authz.RestoreCheckpoint, verify)
+}
+
+func (s *OfflineCheckpointStore) ConsumeWorkspaceCheckpoint(ctx context.Context, target authz.CheckpointTarget, credential []byte, verify func(context.Context) ([32]byte, error)) ([]byte, error) {
+	return s.consume(ctx, target, credential, authz.RestoreWorkspaceCheckpoint, verify)
+}
+
+func (s *OfflineCheckpointStore) consume(ctx context.Context, target authz.CheckpointTarget, credential []byte, action authz.CheckpointAction, verify func(context.Context) ([32]byte, error)) ([]byte, error) {
 	if verify == nil {
 		return nil, authz.ErrInvalid
 	}
-	attempt, err := s.enter(ctx, target, credential, authz.RestoreCheckpoint)
+	attempt, err := s.enter(ctx, target, credential, action)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +232,7 @@ func (s *OfflineCheckpointStore) Consume(ctx context.Context, target authz.Check
 	var plain []byte
 	err = s.authorize(ctx, attempt, authz.CheckpointEffect, func(tx pgx.Tx) error {
 		var err error
-		plain, err = s.open(ctx, tx, target, aad)
+		plain, err = s.open(ctx, tx, attempt, aad)
 		if err != nil {
 			return err
 		}
