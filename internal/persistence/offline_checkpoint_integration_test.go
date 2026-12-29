@@ -209,3 +209,66 @@ func TestOfflineCheckpointRejectsWrongKeyBindingAndAuditLoss(t *testing.T) {
 		t.Fatal("failed verification burned checkpoint", err)
 	}
 }
+
+func TestOfflineCheckpointWorkspaceRequiresExplicitAuthority(t *testing.T) {
+	f := newCheckpointFixture(t)
+	ctx := t.Context()
+	token := []byte("owner")
+	store := f.store(t, f.pool)
+	legacy := f.policy
+	called := false
+	content := bytes.Repeat([]byte("private-workspace-file"), 512)
+	prepare := func(context.Context) ([32]byte, []byte, error) {
+		called = true
+		return [32]byte{1}, bytes.Clone(content), nil
+	}
+	if err := store.SaveWorkspaceCheckpoint(ctx, f.target, token, prepare); !errors.Is(err, authz.ErrUnavailable) || called {
+		t.Fatal("metadata permit read workspace", err)
+	}
+	if err := store.Save(ctx, f.target, token, prepare); !errors.Is(err, authz.ErrInvalid) {
+		t.Fatal("metadata storage limit changed", err)
+	}
+	policy, err := authz.NewWorkspaceCheckpointPolicy(f.target, "workspace", []byte(`permit(principal,action,resource);`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.policy = policy
+	for range 2 {
+		if err := store.SaveWorkspaceCheckpoint(ctx, f.target, token, prepare); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var envelope []byte
+	if err := f.pool.QueryRow(ctx, `SELECT envelope FROM offline_checkpoints WHERE contract='dataground.offline-checkpoint/v2'`).Scan(&envelope); err != nil || len(envelope) != len(content)+28 || bytes.Contains(envelope, []byte("private-workspace-file")) {
+		t.Fatal("invalid encrypted snapshot", err)
+	}
+	f.policy = legacy
+	if plain, err := store.ConsumeWorkspaceCheckpoint(ctx, f.target, token, verifyCheckpoint); !errors.Is(err, authz.ErrUnavailable) || plain != nil {
+		t.Fatal("legacy policy read snapshot", err)
+	}
+	if plain, err := store.Consume(ctx, f.target, token, verifyCheckpoint); !errors.Is(err, persistence.ErrCheckpointUnavailable) || plain != nil {
+		t.Fatal("metadata decoder accepted snapshot", err)
+	}
+	f.policy = policy
+	if plain, err := store.ConsumeWorkspaceCheckpoint(ctx, f.target, token, func(ctx context.Context) ([32]byte, error) {
+		f.policy = legacy
+		return verifyCheckpoint(ctx)
+	}); !errors.Is(err, authz.ErrUnavailable) || plain != nil {
+		t.Fatal("effect authorized after withdrawal", err)
+	}
+	f.policy = policy
+	if plain, err := store.ConsumeWorkspaceCheckpoint(ctx, f.target, token, verifyCheckpoint); err != nil || !bytes.Equal(plain, content) {
+		t.Fatal("snapshot unavailable", err)
+	}
+	if plain, err := store.ConsumeWorkspaceCheckpoint(ctx, f.target, token, verifyCheckpoint); !errors.Is(err, persistence.ErrCheckpointUnavailable) || plain != nil {
+		t.Fatal("snapshot replay", err)
+	}
+	db, err := persistence.OpenSQL(ctx, testDatabaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := persistence.MigrateDownTo(ctx, db, 93); err == nil || !strings.Contains(err.Error(), "cannot discard offline checkpoint history") {
+		t.Fatal("downgrade lost snapshot history", err)
+	}
+}

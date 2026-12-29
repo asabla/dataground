@@ -100,9 +100,23 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	run("save")
 	write("changed")
 	run("drift")
-	write("original")
+	if got, err := os.ReadFile(path); err != nil || string(got) != "changed" {
+		t.Fatal("replaced a changed workspace")
+	}
+	if err := os.RemoveAll(workspace); err != nil {
+		t.Fatal(err)
+	}
 	run("restore")
+	if got, err := os.ReadFile(path); err != nil || string(got) != "original" {
+		t.Fatal("workspace was not reconstructed")
+	}
+	if err := os.RemoveAll(workspace); err != nil {
+		t.Fatal(err)
+	}
 	run("replay")
+	if _, err := os.Lstat(workspace); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("replay installed a second copy")
+	}
 }
 
 func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, mode string) {
@@ -116,7 +130,7 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := authz.NewCheckpointPolicy(target, "offline", []byte(`permit(principal,action,resource);`))
+	policy, err := authz.NewWorkspaceCheckpointPolicy(target, "offline", []byte(`permit(principal,action,resource);`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +138,7 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault := codex.NewOfflineVault(store)
+	vault := codex.NewWorkspaceVault(store)
 	if nativeBinaryDigest(t, binary) != f.Scope.RuntimeDigest {
 		t.Fatal("runtime changed")
 	}

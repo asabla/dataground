@@ -12,12 +12,26 @@ import (
 
 const CheckpointContract = "dataground.offline-checkpoint/v1"
 
+const WorkspaceCheckpointContract = "dataground.offline-checkpoint/v2"
+
 type CheckpointAction string
 
 const (
-	SaveCheckpoint    CheckpointAction = "saveCheckpoint"
-	RestoreCheckpoint CheckpointAction = "restoreCheckpoint"
+	SaveCheckpoint             CheckpointAction = "saveCheckpoint"
+	RestoreCheckpoint          CheckpointAction = "restoreCheckpoint"
+	SaveWorkspaceCheckpoint    CheckpointAction = "saveWorkspaceCheckpoint"
+	RestoreWorkspaceCheckpoint CheckpointAction = "restoreWorkspaceCheckpoint"
 )
+
+func (a CheckpointAction) Contract() string {
+	switch a {
+	case SaveCheckpoint, RestoreCheckpoint:
+		return CheckpointContract
+	case SaveWorkspaceCheckpoint, RestoreWorkspaceCheckpoint:
+		return WorkspaceCheckpointContract
+	}
+	return ""
+}
 
 var checkpointIDPattern = regexp.MustCompile(`^cpt_[0-9a-z]{20,32}$`)
 
@@ -34,12 +48,23 @@ func (t CheckpointTarget) Valid() bool {
 // Checkpoint policies are independent of steering grants and scoped to one
 // immutable object. Even a wildcard permit cannot move across checkpoints.
 type CheckpointPolicy struct {
+	contract   string
 	target     CheckpointTarget
 	descriptor PolicyDescriptor
 	policies   *cedar.PolicySet
 }
 
 func NewCheckpointPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
+	return newCheckpointPolicy(CheckpointContract, target, id, source)
+}
+
+// NewWorkspaceCheckpointPolicy requires an explicit installation. A wildcard
+// permit for continuation metadata must never grant access to workspace files.
+func NewWorkspaceCheckpointPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
+	return newCheckpointPolicy(WorkspaceCheckpointContract, target, id, source)
+}
+
+func newCheckpointPolicy(contract string, target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
 	if !target.Valid() || !policySetIDPattern.MatchString(id) || len(source) == 0 || len(source) > maximumPolicyBytes {
 		return nil, ErrInvalid
 	}
@@ -49,7 +74,7 @@ func NewCheckpointPolicy(target CheckpointTarget, id string, source []byte) (*Ch
 		return nil, ErrInvalid
 	}
 	for range policies.All() {
-		return &CheckpointPolicy{target: target, policies: policies, descriptor: PolicyDescriptor{PolicySetID: id, Digest: authorizationPolicyDigest([]byte(CheckpointContract), frozen)}}, nil
+		return &CheckpointPolicy{contract: contract, target: target, policies: policies, descriptor: PolicyDescriptor{PolicySetID: id, Digest: authorizationPolicyDigest([]byte(contract), frozen)}}, nil
 	}
 	return nil, ErrInvalid
 }
@@ -63,7 +88,7 @@ const (
 
 func (p *CheckpointPolicy) Decide(ctx context.Context, actor authn.Principal, target CheckpointTarget, action CheckpointAction, phase CheckpointPhase) (Outcome, PolicyDescriptor) {
 	if p == nil || p.policies == nil || p.target != target || ctx == nil || ctx.Err() != nil ||
-		(action != SaveCheckpoint && action != RestoreCheckpoint) || (phase != CheckpointEntry && phase != CheckpointEffect) {
+		action.Contract() != p.contract || (phase != CheckpointEntry && phase != CheckpointEffect) {
 		return OutcomeUnavailable, PolicyDescriptor{}
 	}
 	if !actor.Valid() || !actor.AllowsIsolationDomain(target.IsolationDomainID) || (actor.Kind() != authn.PrincipalHuman && actor.Kind() != authn.PrincipalService) {

@@ -314,3 +314,10 @@ func (snapshot *Snapshot) discard() {
 		clear(entry.content)
 	}
 }
+
+// Discard clears retained content after the sole owner finishes using the snapshot.
+func (snapshot *Snapshot) Discard() {
+	snapshot.discard()
+	snapshot.entries = nil
+	snapshot.names = nil
+}

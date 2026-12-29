@@ -1,8 +1,10 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -106,5 +108,74 @@ func TestOfflineCheckpointRejectsUnsafeWorkspaceAndMalformedRecovery(t *testing.
 	}
 	if _, err := OfflineWorkspaceDigest(ctx, dir); !errors.Is(err, ErrCheckpoint) {
 		t.Fatal("unsafe link accepted", err)
+	}
+}
+
+func TestWorkspaceCheckpointReconstruction(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "workspace")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "script")
+	if err := os.WriteFile(path, []byte("synthetic"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("script", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := OfflineWorkspaceDigest(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := OfflineScope{WorkingDir: dir, WorkspaceDigest: digest}
+	snapshot, err := captureWorkspace(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snapshot.Discard()
+	saved := savedContinuation{Thread: "synthetic", History: [32]byte{1}, Turns: 1}
+	metadata, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := encodeWorkspaceCheckpoint(ctx, metadata, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(data)
+	if _, err := decodeContinuation(ctx, scope, data, true, false); err != nil {
+		t.Fatal("intact workspace", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	damaged := bytes.Clone(data)
+	damaged[len(damaged)-1] ^= 1
+	for _, bad := range [][]byte{nil, {255, 255, 255, 255}, data[:10], data[:4+len(metadata)], damaged} {
+		if _, err := decodeContinuation(ctx, scope, bad, true, true); !errors.Is(err, ErrCheckpoint) {
+			t.Fatal("accepted corrupt frame", err)
+		}
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := decodeContinuation(canceled, scope, data, true, true); err == nil {
+		t.Fatal("ignored cancellation")
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal("failed restore created a workspace", err)
+	}
+	if _, err := decodeContinuation(ctx, scope, data, true, true); !errors.Is(err, ErrCheckpoint) {
+		t.Fatal("overwrote a concurrent destination", err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal("concurrent directory modified", err)
+	}
+	got, err := decodeContinuation(ctx, scope, data, true, true)
+	if err != nil || got != saved {
+		t.Fatal("failed to restore valid archive", err)
+	}
+	if actual, err := OfflineWorkspaceDigest(ctx, dir); err != nil || actual != digest {
+		t.Fatal("content, link or executable intent changed", err)
 	}
 }
