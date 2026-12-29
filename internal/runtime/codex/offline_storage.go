@@ -1,10 +1,8 @@
 package codex
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,6 +25,7 @@ type OfflineStorage interface {
 
 // WorkspaceStorage requires separate authority for copying synthetic files.
 type WorkspaceStorage interface {
+	WorkspaceStartupStore
 	SaveWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
 	ConsumeWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
 }
@@ -34,9 +33,9 @@ type WorkspaceStorage interface {
 // An ambiguous save can be retried only through its original vault.
 // A replacement supervisor opens a new vault solely for restoration.
 type OfflineVault struct {
-	save          func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
-	consume       func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
-	withWorkspace bool
+	save    func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
+	consume func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
+	startup WorkspaceStartupStore
 }
 
 func NewOfflineVault(storage OfflineStorage) *OfflineVault {
@@ -50,7 +49,7 @@ func NewWorkspaceVault(storage WorkspaceStorage) *OfflineVault {
 	if storage == nil {
 		return nil
 	}
-	return &OfflineVault{save: storage.SaveWorkspaceCheckpoint, consume: storage.ConsumeWorkspaceCheckpoint, withWorkspace: true}
+	return &OfflineVault{save: storage.SaveWorkspaceCheckpoint, consume: storage.ConsumeWorkspaceCheckpoint, startup: storage}
 }
 
 type checkpointClaim struct {
@@ -133,7 +132,7 @@ func (v *OfflineVault) Persist(ctx context.Context, c OfflineCheckpoint, id stri
 		return ErrCheckpoint
 	}
 	return v.save(ctx, state.scope.target(id), credential, func(ctx context.Context) ([32]byte, []byte, error) {
-		if v.withWorkspace && !canonicalParent(state.scope.WorkingDir) {
+		if v.startup != nil && !canonicalParent(state.scope.WorkingDir) {
 			return [32]byte{}, nil, ErrCheckpoint
 		}
 		snapshot, err := captureWorkspace(ctx, state.scope.WorkingDir)
@@ -154,11 +153,11 @@ func (v *OfflineVault) Persist(ctx context.Context, c OfflineCheckpoint, id stri
 		}
 		saved := savedContinuation{Thread: state.thread, History: state.history, Turns: state.turns}
 		data, err := json.Marshal(saved)
-		if err != nil || !v.withWorkspace {
+		if err != nil || v.startup == nil {
 			return binding, data, err
 		}
 		defer clear(data)
-		frame, err := encodeWorkspaceCheckpoint(ctx, data, snapshot)
+		frame, err := snapshot.CheckpointFrame(ctx, data)
 		return binding, frame, err
 	})
 }
@@ -171,24 +170,13 @@ func (v *OfflineVault) Restore(ctx context.Context, scope OfflineScope, id strin
 	if ctx == nil || v == nil || v.consume == nil || launch == nil || !target.Valid() {
 		return nil, ErrCheckpoint
 	}
-	missing := false
-	data, err := v.consume(ctx, target, credential, func(ctx context.Context) ([32]byte, error) {
-		if v.withWorkspace {
-			if !canonicalParent(scope.WorkingDir) {
-				return [32]byte{}, ErrCheckpoint
-			}
-			if _, err := os.Lstat(scope.WorkingDir); errors.Is(err, os.ErrNotExist) {
-				missing = true
-				return scope.scopeDigest()
-			}
-		}
-		return scope.binding(ctx)
-	})
+	destination := workspaceDestination{scope: scope, withWorkspace: v.startup != nil}
+	data, err := v.consume(ctx, target, credential, destination.verify)
 	defer clear(data)
 	if err != nil {
 		return nil, err
 	}
-	saved, err := decodeContinuation(ctx, scope, data, v.withWorkspace, missing)
+	saved, err := destination.decode(ctx, data)
 	if err != nil {
 		return nil, err
 	}
@@ -197,8 +185,15 @@ func (v *OfflineVault) Restore(ctx context.Context, scope OfflineScope, id strin
 	}
 	transport, err := launch(ctx)
 	if err != nil {
+		if transport != nil {
+			_ = transport.Close()
+		}
 		return nil, err
 	}
+	return resumeSaved(ctx, transport, scope, saved)
+}
+
+func resumeSaved(ctx context.Context, transport execution.RuntimeSession, scope OfflineScope, saved savedContinuation) (*OfflineSession, error) {
 	prior := &offlineContinuation{scope: scope, thread: saved.Thread, turns: saved.Turns, history: saved.History}
 	session, err := openOfflineSession(ctx, transport, scope, prior)
 	if err != nil && transport != nil {
@@ -216,53 +211,66 @@ func canonicalParent(dir string) bool {
 	return err == nil && resolved == parent
 }
 
-func encodeWorkspaceCheckpoint(ctx context.Context, data []byte, snapshot *workspace.Snapshot) ([]byte, error) {
-	if len(data) > 4096 {
-		return nil, ErrCheckpoint
-	}
-	var frame bytes.Buffer
-	frame.Write(binary.BigEndian.AppendUint32(nil, uint32(len(data))))
-	frame.Write(data)
-	if err := snapshot.WriteArchive(ctx, &frame); err != nil {
-		clear(frame.Bytes())
-		return nil, ErrCheckpoint
-	}
-	return frame.Bytes(), nil
+type workspaceDestination struct {
+	scope         OfflineScope
+	withWorkspace bool
+	missing       bool
 }
 
-// Validate the entire frame before installing anything. Only a destination
-// observed absent before consumption may be created, using no-replace rename.
-func decodeContinuation(ctx context.Context, scope OfflineScope, data []byte, withWorkspace, missing bool) (savedContinuation, error) {
-	var saved savedContinuation
-	var archive []byte
-	if withWorkspace {
-		if len(data) < 4 {
-			return saved, ErrCheckpoint
+func (r *workspaceDestination) verify(ctx context.Context) ([32]byte, error) {
+	if r.withWorkspace {
+		if !canonicalParent(r.scope.WorkingDir) {
+			return [32]byte{}, ErrCheckpoint
 		}
-		n := binary.BigEndian.Uint32(data)
-		if n > 4096 || int(n) > len(data)-4 {
-			return saved, ErrCheckpoint
+		if _, err := os.Lstat(r.scope.WorkingDir); errors.Is(err, os.ErrNotExist) {
+			r.missing = true
+			return r.scope.scopeDigest()
 		}
-		data, archive = data[4:4+n], data[4+n:]
 	}
+	return r.scope.binding(ctx)
+}
+
+func parseContinuation(data []byte) (savedContinuation, error) {
+	var saved savedContinuation
 	if json.Unmarshal(data, &saved) != nil || saved.Thread == "" || len(saved.Thread) > 256 || saved.Turns < 1 || saved.Turns >= maximumSessionTurns || saved.History == ([32]byte{}) {
 		return savedContinuation{}, ErrCheckpoint
 	}
-	if withWorkspace {
-		snapshot, err := workspace.Inspect(archive, scope.archiveDigest())
-		if err != nil {
-			return savedContinuation{}, ErrCheckpoint
-		}
-		defer snapshot.Discard()
-		parent := filepath.Dir(scope.WorkingDir)
-		if missing {
-			if _, err := snapshot.Materialize(ctx, parent); err != nil {
-				return savedContinuation{}, ErrCheckpoint
-			}
-		}
-		if _, err := snapshot.Verify(ctx, parent); err != nil {
-			return savedContinuation{}, ErrCheckpoint
-		}
+	return saved, nil
+}
+
+func (r workspaceDestination) decode(ctx context.Context, data []byte) (savedContinuation, error) {
+	if !r.withWorkspace {
+		return parseContinuation(data)
+	}
+	metadata, archive, err := workspace.SplitCheckpoint(data)
+	if err != nil {
+		return savedContinuation{}, ErrCheckpoint
+	}
+	saved, err := parseContinuation(metadata)
+	if err != nil {
+		return savedContinuation{}, err
+	}
+	if err := r.install(ctx, archive); err != nil {
+		return savedContinuation{}, err
 	}
 	return saved, nil
+}
+
+// Only a destination observed absent before consumption may be created.
+func (r workspaceDestination) install(ctx context.Context, archive []byte) error {
+	snapshot, err := workspace.Inspect(archive, r.scope.archiveDigest())
+	if err != nil {
+		return ErrCheckpoint
+	}
+	defer snapshot.Discard()
+	parent := filepath.Dir(r.scope.WorkingDir)
+	if r.missing {
+		if _, err := snapshot.Materialize(ctx, parent); err != nil {
+			return ErrCheckpoint
+		}
+	}
+	if _, err := snapshot.Verify(ctx, parent); err != nil {
+		return ErrCheckpoint
+	}
+	return nil
 }

@@ -139,39 +139,41 @@ func TestWorkspaceCheckpointReconstruction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := encodeWorkspaceCheckpoint(ctx, metadata, snapshot)
+	data, err := snapshot.CheckpointFrame(ctx, metadata)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer clear(data)
-	if _, err := decodeContinuation(ctx, scope, data, true, false); err != nil {
+	destination := workspaceDestination{scope: scope, withWorkspace: true}
+	if _, err := destination.decode(ctx, data); err != nil {
 		t.Fatal("intact workspace", err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
+	destination.missing = true
 	damaged := bytes.Clone(data)
 	damaged[len(damaged)-1] ^= 1
 	for _, bad := range [][]byte{nil, {255, 255, 255, 255}, data[:10], data[:4+len(metadata)], damaged} {
-		if _, err := decodeContinuation(ctx, scope, bad, true, true); !errors.Is(err, ErrCheckpoint) {
+		if _, err := destination.decode(ctx, bad); !errors.Is(err, ErrCheckpoint) {
 			t.Fatal("accepted corrupt frame", err)
 		}
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := decodeContinuation(canceled, scope, data, true, true); err == nil {
+	if _, err := destination.decode(canceled, data); err == nil {
 		t.Fatal("ignored cancellation")
 	}
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal("failed restore created a workspace", err)
 	}
-	if _, err := decodeContinuation(ctx, scope, data, true, true); !errors.Is(err, ErrCheckpoint) {
+	if _, err := destination.decode(ctx, data); !errors.Is(err, ErrCheckpoint) {
 		t.Fatal("overwrote a concurrent destination", err)
 	}
 	if err := os.Remove(dir); err != nil {
 		t.Fatal("concurrent directory modified", err)
 	}
-	got, err := decodeContinuation(ctx, scope, data, true, true)
+	got, err := destination.decode(ctx, data)
 	if err != nil || got != saved {
 		t.Fatal("failed to restore valid archive", err)
 	}
