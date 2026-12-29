@@ -17,6 +17,7 @@ import (
 // Offline responses exercise the real pinned tool handler without provider
 // credentials or network access. They are not live question certification.
 func TestNativeCodexQuestion(t *testing.T) {
+	t.Run("steering", testNativeSteeringDuringQuestion)
 	for _, outcome := range []string{"answer", "free-text", "expire", "interrupt"} {
 		t.Run(outcome, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -152,4 +153,50 @@ func awaitNativeQuestion(t *testing.T, ctx context.Context, turn dgruntime.Turn)
 	}
 	t.Fatal("native question exceeded its event budget")
 	return dgruntime.Event{}
+}
+
+// A pending question keeps a real native turn active without timing a model
+// response. Steering must neither answer the question nor replace the turn.
+func testNativeSteeringDuringQuestion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	native, workspace, fixture := newNativeFixtureProcess(t, ctx)
+	writeNativeQuestionFixture(t, fixture)
+	session, err := codex.NewSession(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	turn, err := session.StartTurn(ctx, dgruntime.StartRequest{
+		Prompt: "Ask which output format to use.", WorkingDir: workspace, Model: "gpt-5.4",
+		QuestionMode: dgruntime.QuestionInteractive, QuestionTimeout: 20 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	question := awaitNativeQuestion(t, ctx, turn)
+	id, ok := question.Payload["questionId"].(string)
+	if !ok || id == "" {
+		t.Fatal("missing question handle")
+	}
+	if err := dgruntime.Steer(ctx, turn, "Keep the summary brief."); err != nil {
+		t.Fatal("native steering was not acknowledged", err)
+	}
+	if pending, err := turn.(dgruntime.QuestionTurn).QuestionPending(ctx, id); err != nil || !pending {
+		t.Fatal("steering displaced the pending question")
+	}
+	if err := turn.Interrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn.Wait(ctx); !errors.Is(err, dgruntime.ErrTurnInterrupted) {
+		t.Fatal("steered turn did not interrupt", err)
+	}
+	if err := dgruntime.Steer(ctx, turn, "Retired."); !errors.Is(err, dgruntime.ErrClosed) {
+		t.Fatal("interrupted turn retained steering authority")
+	}
+	native.input.mu.Lock()
+	defer native.input.mu.Unlock()
+	if native.input.turns != 1 || native.input.steers != 1 || native.input.questionAnswers != 0 || native.input.scopeChanged {
+		t.Fatal("steering changed the native target or answered the question")
+	}
 }

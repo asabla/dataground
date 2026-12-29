@@ -46,6 +46,18 @@ func TestSharedSequentialSessionContract(t *testing.T) {
 		server.notify("thread/tokenUsage/updated", sessionUsage(firstID, 100))
 		server.notify("thread/tokenUsage/updated", sessionUsage(secondID, 30))
 
+		steer := server.read()
+		server.requireMethod(steer, "turn/steer")
+		var steering map[string]any
+		server.decodeParams(steer, &steering)
+		if !reflect.DeepEqual(steering, map[string]any{
+			"threadId": threadID, "expectedTurnId": secondID,
+			"input": []any{map[string]any{"type": "text", "text": runtimetest.SteeringText}},
+		}) {
+			t.Error("steering changed its text or native target")
+		}
+		server.respond(steer.ID, map[string]any{"turnId": secondID})
+
 		interrupt := server.read()
 		server.requireMethod(interrupt, "turn/interrupt")
 		var target map[string]string
@@ -65,6 +77,7 @@ func TestSharedSequentialSessionContract(t *testing.T) {
 	}
 	runtimetest.RunSequentialSession(t, runtimetest.SequentialSessionFixture{
 		Adapter:     session,
+		Steering:    true,
 		FinishFirst: func() { finish.Do(func() { close(firstDone) }) },
 		Verify: func(ctx context.Context) error {
 			select {
