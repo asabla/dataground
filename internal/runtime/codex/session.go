@@ -96,6 +96,7 @@ func (session *Session) StartTurn(ctx context.Context, request dgruntime.StartRe
 	previous.stateMu.Unlock()
 	client := newTurnClient(transport)
 	client.sequential = true
+	client.sessionIndex = session.turns
 	client.started = true
 	client.threadID, client.workingDir = threadID, workingDir
 	client.approvalMode, client.questionMode, client.questionTimeout = request.ApprovalMode, request.QuestionMode, request.QuestionTimeout

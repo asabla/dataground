@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/asabla/dataground/internal/authn"
@@ -23,10 +24,11 @@ type Session struct {
 	target  authz.SteeringTarget
 	turn    dgruntime.SteeringTurn
 	gateway *Gateway
+	retired *atomic.Bool
 }
 
 // Bind requires the owner to supply the exact platform target and live turn.
-// A platform session can be bound only once, including across process restarts.
+// Only the initial binding goes through Bind. Successors require retirement.
 func (g *Gateway) Bind(ctx context.Context, target authz.SteeringTarget, turn dgruntime.Turn) (*Session, error) {
 	if ctx == nil || g == nil || g.repository == nil || g.policy == nil || !target.Valid() {
 		return nil, authz.ErrInvalid
@@ -38,7 +40,7 @@ func (g *Gateway) Bind(ctx context.Context, target authz.SteeringTarget, turn dg
 	if err := g.repository.BindSteeringTurn(ctx, target); err != nil {
 		return nil, err
 	}
-	return &Session{target: target, turn: active, gateway: g}, nil
+	return &Session{target: target, turn: active, gateway: g, retired: new(atomic.Bool)}, nil
 }
 
 type Command struct {

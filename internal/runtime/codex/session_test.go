@@ -181,6 +181,11 @@ func TestSessionOwnsSequentialTurnsAndFreezesOldHandles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	one := first.(dgruntime.SteeringTurn)
+	two := second.(dgruntime.SteeringSuccessor)
+	if !two.Follows(one) || two.Follows(two) {
+		t.Fatal("second turn did not identify its immediate predecessor")
+	}
 	events := collectEvents(t, second.Events(), 2)
 	if events[0].Sequence != 1 || events[0].Type != "lifecycle.started" || events[1].Type != "interaction.approval.requested" {
 		t.Fatalf("second events = %#v", events)
@@ -213,6 +218,10 @@ func TestSessionOwnsSequentialTurnsAndFreezesOldHandles(t *testing.T) {
 	third, err := session.StartTurn(ctx, request)
 	if err != nil {
 		t.Fatal(err)
+	}
+	three := third.(dgruntime.SteeringSuccessor)
+	if !three.Follows(two) || three.Follows(one) || two.Follows(one) {
+		t.Fatal("skipped or superseded turn accepted for handoff")
 	}
 	collectEvents(t, third.Events(), 1)
 	if err := second.Close(); err != nil {

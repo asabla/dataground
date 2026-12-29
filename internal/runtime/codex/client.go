@@ -58,6 +58,7 @@ type Client struct {
 	threadID            string
 	workingDir          string
 	turnID              string
+	sessionIndex        int // immutable, zero-based position on this connection
 	approvalMode        dgruntime.ApprovalMode
 	interactionsClosed  bool
 	inFlightCommands    int

@@ -15,7 +15,17 @@ type sessionTurn struct {
 	steering bool // protected by stateMu
 }
 
-var _ dgruntime.SteeringTurn = (*sessionTurn)(nil)
+var _ dgruntime.SteeringSuccessor = (*sessionTurn)(nil)
+
+func (turn *sessionTurn) Follows(previous dgruntime.SteeringTurn) bool {
+	prior, ok := previous.(*sessionTurn)
+	if !ok || prior == nil || turn == nil || prior.connection != turn.connection || turn.sessionIndex != prior.sessionIndex+1 {
+		return false
+	}
+	turn.connectionMu.Lock()
+	defer turn.connectionMu.Unlock()
+	return turn.active == turn.Client
+}
 
 func (turn *sessionTurn) Steer(ctx context.Context, text string) error {
 	if err := ctx.Err(); err != nil {
