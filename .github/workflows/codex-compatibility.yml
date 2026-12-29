@@ -23,6 +23,12 @@ on:
       - scripts/openshell-local.mjs
       - internal/execution/runtimeevidence/**
       - internal/execution/openshell/**
+      - internal/runtime/codex/**
+      - internal/authz/checkpoint.go
+      - internal/persistence/offline_*.go
+      - internal/persistence/migrations/*checkpoint*.sql
+      - internal/persistence/migrations/*offline*.sql
+      - internal/persistence/migrations/*native_history*.sql
       - internal/runtime/nativehost/**
       - internal/runtime/processowner/**
       - internal/workspace/**
@@ -41,12 +47,17 @@ on:
       - scripts/check-openshell-source-preparation.py
       - internal/execution/runtimeevidence/**
       - internal/execution/openshell/**
-      - internal/runtime/codex/**
       - internal/security/canary*/**
       - internal/workspace/**
       - cmd/dataground-workspace-materialize/**
       - cmd/dataground-workspace-export/**
       - cmd/dataground-native-owner/**
+      - internal/runtime/codex/**
+      - internal/authz/checkpoint.go
+      - internal/persistence/offline_*.go
+      - internal/persistence/migrations/*checkpoint*.sql
+      - internal/persistence/migrations/*offline*.sql
+      - internal/persistence/migrations/*native_history*.sql
       - internal/runtime/nativehost/**
       - internal/runtime/processowner/**
       - scripts/*candidate*.mjs
@@ -138,6 +149,48 @@ jobs:
               --env "DATAGROUND_TEST_CODEX_SESSION_BINARY=$codex_binary" \
               --entrypoint /opt/dataground-session-tests "$CANDIDATE_IMAGE" \
               -test.run '^TestNativeCodex(SequentialSession|Question|CheckpointResume)$' -test.v -test.timeout=210s
+          done
+
+      - name: Qualify offline recovery with a disposable socket-only database
+        env:
+          CANDIDATE_IMAGE: ${{ steps.candidate.outputs.image }}
+        run: |
+          set -euo pipefail
+          session="dg-recovery-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          database="$session-db"
+          socket="$session-socket"
+          cleanup() {
+            docker rm -fv "$session" "$database" >/dev/null 2>&1 || true
+            docker volume rm "$socket" >/dev/null
+          }
+          docker volume create "$socket" >/dev/null
+          trap cleanup EXIT
+          password=$(openssl rand -hex 32)
+          echo "::add-mask::$password"
+          docker run -d --name "$database" --network none \
+            --mount "type=volume,source=$socket,target=/var/run/postgresql" \
+            -e POSTGRES_USER=dataground -e POSTGRES_DB=dg_checkpoint_fixture \
+            -e "POSTGRES_PASSWORD=$password" -e POSTGRES_INITDB_ARGS=--auth-local=scram-sha-256 \
+            postgres:18.4-bookworm -c "listen_addresses=" >/dev/null
+          # The temporary initdb server can accept connections before the final postmaster starts.
+          for attempt in {1..60}; do
+            if docker exec "$database" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -U dataground -d dg_checkpoint_fixture' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" = 60 ]; then exit 1; fi
+            sleep 1
+          done
+          export DATAGROUND_TEST_CHECKPOINT_DATABASE_URL="postgres://dataground:$password@localhost/dg_checkpoint_fixture?host=/run/fixture-db&sslmode=disable"
+          for codex_binary in /opt/dataground-compatibility/stock-codex /opt/dataground-compatibility/codex; do
+            docker run --rm --name "$session" --network none --read-only \
+              --cap-drop ALL --security-opt no-new-privileges \
+              --tmpfs /tmp:rw,exec,size=256m \
+              --mount "type=volume,source=$socket,target=/run/fixture-db,readonly" \
+              --mount "type=bind,source=$RUNNER_TEMP/codex-session-tests,target=/opt/dataground-session-tests,readonly" \
+              --env "DATAGROUND_TEST_CODEX_SESSION_BINARY=$codex_binary" \
+              --env DATAGROUND_TEST_CHECKPOINT_DATABASE_URL \
+              --entrypoint /opt/dataground-session-tests "$CANDIDATE_IMAGE" \
+              -test.run '^TestNativeCodexDurableCheckpoint$' -test.v -test.timeout=120s
           done
 
       - name: Extract checksum-verified OpenShell CLI
