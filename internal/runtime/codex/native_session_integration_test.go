@@ -260,11 +260,11 @@ func (p *nativeSessionProcess) Close() error {
 
 type nativeSessionInput struct {
 	io.WriteCloser
-	mu                                      sync.Mutex
-	initializations, threads, turns         int
-	questionAnswers, steers, resumes, reads int
-	thread                                  string
-	scopeChanged                            bool
+	mu                                              sync.Mutex
+	initializations, threads, turns                 int
+	questionAnswers, steers, resumes, reads, loaded int
+	thread                                          string
+	scopeChanged                                    bool
 }
 
 func (input *nativeSessionInput) Write(data []byte) (int, error) {
@@ -289,6 +289,8 @@ func (input *nativeSessionInput) Write(data []byte) (int, error) {
 		input.initializations++
 	case "thread/start":
 		input.threads++
+	case "thread/loaded/list":
+		input.loaded++
 	case "thread/read":
 		input.reads++
 		if frame.Params.ThreadID != input.thread {
