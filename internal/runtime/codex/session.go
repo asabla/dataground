@@ -21,6 +21,7 @@ type Session struct {
 	current   *Client
 	options   dgruntime.StartRequest
 	turns     int
+	prepared  bool // offline thread already initialized on this transport
 }
 
 var _ dgruntime.SessionAdapter = (*Session)(nil)
@@ -56,24 +57,25 @@ func (session *Session) StartTurn(ctx context.Context, request dgruntime.StartRe
 	if session.turns >= maximumSessionTurns {
 		return nil, dgruntime.ErrSessionLimit
 	}
-	if session.current != nil {
+	if session.current != nil || session.prepared {
 		if !sameSessionOptions(session.options, request) {
 			return nil, dgruntime.ErrSessionConfiguration
 		}
-		select {
-		case <-session.current.terminalDone:
-		default:
-			return nil, dgruntime.ErrConcurrentTurn
+	}
+	if session.current != nil {
+		if err := session.current.readyForHandoff(); err != nil {
+			return nil, err
 		}
-		session.current.stateMu.Lock()
-		inFlight := session.current.inFlightCommands
-		session.current.stateMu.Unlock()
-		if inFlight != 0 {
-			return nil, dgruntime.ErrConcurrentTurn
+	}
+	if session.prepared {
+		session.prepared = false
+		session.current = transport.active
+		session.turns++
+		turn, err := session.current.startTurn(ctx, request)
+		if err != nil {
+			transport.fail(err)
 		}
-		if len(session.current.events) != 0 {
-			return nil, dgruntime.ErrTurnEventsPending
-		}
+		return turn, err
 	}
 	if session.turns == 0 {
 		session.options = request
@@ -152,4 +154,22 @@ func (client *Client) registerSessionRequest(message wireMessage) bool {
 	}
 	client.seenRequests[key] = struct{}{}
 	return true
+}
+
+func (client *Client) readyForHandoff() error {
+	select {
+	case <-client.terminalDone:
+	default:
+		return dgruntime.ErrConcurrentTurn
+	}
+	client.stateMu.Lock()
+	inFlight := client.inFlightCommands
+	client.stateMu.Unlock()
+	if inFlight != 0 {
+		return dgruntime.ErrConcurrentTurn
+	}
+	if len(client.events) != 0 {
+		return dgruntime.ErrTurnEventsPending
+	}
+	return nil
 }

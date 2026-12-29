@@ -111,6 +111,13 @@ func newNativeFixtureProcess(t *testing.T, ctx context.Context) (*nativeSessionP
 			t.Fatal(err)
 		}
 	}
+	return launchNativeFixture(t, ctx, binary, root)
+}
+
+func launchNativeFixture(t *testing.T, ctx context.Context, binary, root string) (*nativeSessionProcess, string, string) {
+	t.Helper()
+	home := filepath.Join(root, "home")
+	workspace := filepath.Join(root, "workspace")
 	fixture := filepath.Join(root, "response.sse")
 	environment := []string{"PATH=/usr/bin:/bin", "HOME=" + home, "CODEX_HOME=" + home, "CODEX_RS_SSE_FIXTURE=" + fixture, "NO_COLOR=1"}
 	version := exec.CommandContext(ctx, binary, "--version")
@@ -253,11 +260,11 @@ func (p *nativeSessionProcess) Close() error {
 
 type nativeSessionInput struct {
 	io.WriteCloser
-	mu                              sync.Mutex
-	initializations, threads, turns int
-	questionAnswers, steers         int
-	thread                          string
-	scopeChanged                    bool
+	mu                                      sync.Mutex
+	initializations, threads, turns         int
+	questionAnswers, steers, resumes, reads int
+	thread                                  string
+	scopeChanged                            bool
 }
 
 func (input *nativeSessionInput) Write(data []byte) (int, error) {
@@ -282,6 +289,14 @@ func (input *nativeSessionInput) Write(data []byte) (int, error) {
 		input.initializations++
 	case "thread/start":
 		input.threads++
+	case "thread/read":
+		input.reads++
+		if frame.Params.ThreadID != input.thread {
+			input.scopeChanged = true
+		}
+	case "thread/resume":
+		input.resumes++
+		input.thread = frame.Params.ThreadID
 	case "turn/steer":
 		input.steers++
 		if frame.Params.ThreadID == "" || frame.Params.ThreadID != input.thread {
