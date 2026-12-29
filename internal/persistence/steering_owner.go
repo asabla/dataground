@@ -23,12 +23,27 @@ func NewSteeringOwner() SteeringOwner {
 	return SteeringOwner{id: identity.New("own")}
 }
 
+func insertSteeringOwner(ctx context.Context, tx pgx.Tx, target authz.SteeringTarget, owner SteeringOwner, generation int64) error {
+	result, err := tx.Exec(ctx, `INSERT INTO session_steering_owners
+		(isolation_domain_id,session_id,turn_id,generation,owner_id,expires_at)
+		VALUES ($1,$2,$3,$4,$5,clock_timestamp()+$6::interval) ON CONFLICT DO NOTHING`,
+		target.IsolationDomainID, target.SessionID, target.TurnID, generation, owner.id, SteeringLeaseDuration)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		return ErrSteeringConflict
+	}
+	return nil
+}
+
 // The root row serializes all ownership transitions. Check the database
 // clock after waiting for it, including after any policy lookup.
 func checkSteeringOwner(ctx context.Context, tx pgx.Tx, target authz.SteeringTarget, owner SteeringOwner) error {
 	var active bool
-	err := tx.QueryRow(ctx, `SELECT owner_id=$4 AND expires_at>clock_timestamp()
-		FROM session_steering_owners WHERE isolation_domain_id=$1 AND session_id=$2 AND turn_id=$3
+	err := tx.QueryRow(ctx, `SELECT owner_id=$4 AND expires_at>clock_timestamp() AND e.observed_at IS NULL
+		FROM session_steering_owners LEFT JOIN session_steering_expirations e USING (isolation_domain_id,session_id,turn_id,generation)
+		WHERE isolation_domain_id=$1 AND session_id=$2 AND turn_id=$3
 		ORDER BY generation DESC LIMIT 1`, target.IsolationDomainID, target.SessionID, target.TurnID, owner.id).Scan(&active)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !active) {
 		return ErrSteeringLeaseLost
