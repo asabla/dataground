@@ -26,9 +26,10 @@ import (
 // The parent owns the replacement process. Each supervisor has its own Go
 // heap, database pool and credentials. The synthetic home is disposable.
 type supervisorFixture struct {
-	Scope           codex.OfflineScope
-	CheckpointID    string
-	Key, Credential [32]byte
+	Scope                    codex.OfflineScope
+	CheckpointID             string
+	Key, NextKey, Credential [32]byte
+	Stopped                  codex.OfflineLaunch
 }
 
 func TestNativeCodexDurableCheckpoint(t *testing.T) {
@@ -82,16 +83,17 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	}}
 	rand.Read(fixture.Key[:])
 	rand.Read(fixture.Credential[:])
-	input, err := json.Marshal(fixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer clear(input)
+	rand.Read(fixture.NextKey[:])
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	childFor := func(mode string) *exec.Cmd {
+		input, err := json.Marshal(fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { clear(input) })
 		child := exec.CommandContext(ctx, executable, "-test.run=^TestNativeCodexDurableCheckpoint$")
 		child.Env = []string{"PATH=/usr/bin:/bin", "DATAGROUND_TEST_CHECKPOINT_DATABASE_URL=" + url, "DATAGROUND_TEST_CODEX_SESSION_BINARY=" + binary, "DATAGROUND_CHECKPOINT_CHILD=" + mode}
 		child.Stdin = bytes.NewReader(input)
@@ -116,32 +118,57 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	if err := os.RemoveAll(workspace); err != nil {
 		t.Fatal(err)
 	}
-	var launched *nativeSessionProcess
-	owner, err := codex.NewOfflineProcessOwner(fixture.Scope, fixture.CheckpointID, func(ctx context.Context) (execution.RuntimeSession, error) {
-		if launched != nil || nativeBinaryDigest(t, binary) != fixture.Scope.RuntimeDigest {
-			t.Fatal("duplicate launch or runtime drift")
+	// Lose each launch acknowledgement. The first owner is fenced and
+	// joined. The replacement survives until a fresh supervisor attaches.
+	launch := func(mode string) (*codex.OfflineProcessOwner, *nativeSessionProcess) {
+		t.Helper()
+		var launched *nativeSessionProcess
+		owner, err := codex.NewOfflineProcessOwner(fixture.Scope, fixture.CheckpointID, func(ctx context.Context) (execution.RuntimeSession, error) {
+			if launched != nil || nativeBinaryDigest(t, binary) != fixture.Scope.RuntimeDigest {
+				t.Fatal("duplicate launch or runtime drift")
+			}
+			launched, _, _ = launchNativeFixture(t, ctx, binary, root)
+			return launched, nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		launched, _, _ = launchNativeFixture(t, ctx, binary, root)
-		return launched, nil
-	})
+		t.Cleanup(func() { _ = owner.Close() })
+		serveSupervisor(t, ctx, owner, childFor(mode), true)
+		if launched == nil {
+			t.Fatal("missing launch")
+		}
+		select {
+		case <-launched.done:
+			t.Fatal("native transport did not survive launcher loss")
+		default:
+		}
+		return owner, launched
+	}
+	first, unused := launch("restore")
+	run("unconfirmed")
+	stopped, err := first.Retire()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Close()
-	// Close the supervisor's reply pipe before it can receive the launch
-	// acknowledgement. Wait for that entire process to exit before observing.
-	serveSupervisor(t, ctx, owner, childFor("restore"), true)
-	if launched == nil {
-		t.Fatal("missing launch")
-	}
 	select {
-	case <-launched.done:
-		t.Fatal("native transport did not survive launcher loss")
-	default:
+	case <-unused.done:
+	case <-ctx.Done():
+		t.Fatal("unconfirmed shutdown")
 	}
+	unused.input.mu.Lock()
+	untouched := unused.input.initializations == 0 && unused.input.resumes == 0 && unused.input.threads == 0 && unused.input.turns == 0
+	unused.input.mu.Unlock()
+	if !untouched {
+		t.Fatal("first owner sent native input")
+	}
+	fixture.Stopped = stopped
+	run("denied")
+	owner, launched := launch("replace")
+	run("stale")
 	serveSupervisor(t, ctx, owner, childFor("observe"), false)
 	launched.input.mu.Lock()
-	valid := launched.input.initializations == 1 && launched.input.resumes == 1 && launched.input.threads == 0 && launched.input.turns == 1 && launched.input.loaded == 1 && launched.input.reads == 1
+	valid := launched.input.initializations == 1 && launched.input.resumes == 1 && launched.input.threads == 0 && launched.input.turns == 1 && launched.input.loaded == 1 && launched.input.reads == 2
 	launched.input.mu.Unlock()
 	if !valid {
 		t.Fatal("native input replay or duplicate resume")
@@ -164,6 +191,18 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	run("replay")
+	var receipts int
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM offline_owner_replacements r
+      JOIN offline_checkpoint_consumptions c USING(isolation_domain_id,session_id,checkpoint_id)
+      JOIN offline_checkpoint_attachments a USING(isolation_domain_id,session_id,checkpoint_id)
+      JOIN offline_checkpoint_decisions d ON (d.isolation_domain_id,d.session_id,d.checkpoint_id,d.correlation_id,d.phase)
+        =(r.isolation_domain_id,r.session_id,r.checkpoint_id,r.correlation_id,r.phase)
+      WHERE r.isolation_domain_id=$1 AND r.session_id=$2 AND r.checkpoint_id=$3 AND r.prior_attempt=$4
+        AND c.correlation_id=r.prior_attempt AND d.action='replaceOfflineOwner' AND d.outcome='allowed' AND d.actor_id='synthetic_owner'`,
+		fixture.Scope.IsolationDomainID, fixture.Scope.SessionID, fixture.CheckpointID, stopped.AttemptID).Scan(&receipts)
+	if err != nil || receipts != 1 {
+		t.Fatal("missing scoped recovery history", err)
+	}
 	if _, err := os.Lstat(workspace); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("replay installed a second copy")
 	}
@@ -184,11 +223,28 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := persistence.NewOfflineCheckpointStore(persistence.NewRepository(pool), actor, func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return policy }, f.Key)
+	ring := persistence.CheckpointKeyring{Active: 1, Keys: map[int64][32]byte{1: f.Key}, Retention: time.Hour}
+	if mode != "save" {
+		ring.Active = 2
+		ring.Keys[2] = f.NextKey
+	}
+	store, err := persistence.NewRotatingCheckpointStore(persistence.NewRepository(pool), actor, func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return policy }, ring)
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault := codex.NewWorkspaceVault(store.WithNativeHistory())
+	source := `permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"replaceOfflineOwner",resource)`
+	if mode == "denied" {
+		source += ` when {context.phase == "entry"}`
+	}
+	recovery, err := authz.NewOwnerRecoveryPolicy(target, "recovery", []byte(source+";"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store = store.WithNativeHistory().WithOwnerRecovery(func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return recovery },
+		func(_ context.Context, t authz.CheckpointTarget, id string, binding [32]byte) bool {
+			return f.Stopped == (codex.OfflineLaunch{Target: t, AttemptID: id, Binding: binding})
+		})
+	vault := codex.NewWorkspaceVault(store)
 	if nativeBinaryDigest(t, binary) != f.Scope.RuntimeDigest {
 		t.Fatal("runtime changed")
 	}
@@ -224,12 +280,27 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		return
 	}
 	var launcher codex.OfflineLauncher = rejectLauncher{t}
-	if mode == "restore" || mode == "observe" {
+	if mode == "restore" || mode == "replace" || mode == "observe" {
 		response := os.NewFile(4, "response")
 		if mode == "observe" {
 			response = dropResumeReply(t, response)
 		}
 		launcher = codex.NewOfflinePipeLauncher(os.NewFile(3, "request"), response, os.NewFile(5, "exit"))
+	}
+	switch mode {
+	case "unconfirmed", "denied", "replace", "stale":
+		session, err := vault.ReplaceStoppedOwner(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
+		want := persistence.ErrCheckpointUnavailable
+		if mode == "denied" {
+			want = authz.ErrDenied
+		}
+		if mode == "replace" {
+			want = codex.ErrStartupUnconfirmed
+		}
+		if session != nil || !errors.Is(err, want) {
+			t.Fatal("unexpected owner replacement result", err)
+		}
+		return
 	}
 	if mode != "observe" {
 		session, err := vault.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
@@ -265,6 +336,25 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		t.Fatal(err)
 	}
 	observeNativeSessionTurn(t, ctx, next)
+	// A close alone does not wait for the owner to confirm native exit.
+	// Require that proof before committing the next generation.
+	checkpoint, err := session.Checkpoint(ctx)
+	if err != nil {
+		t.Fatal("checkpoint after recovery", err)
+	}
+	target.CheckpointID = identity.New("cpt")
+	policy, err = authz.NewHistoryCheckpointPolicy(target, "next", []byte(`permit(principal,action == DataGround::Action::"saveHistoryCheckpoint",resource);`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Persist(ctx, checkpoint, target.CheckpointID, f.Credential[:]); err != nil {
+		t.Fatal("persist after recovery", err)
+	}
+	var generation int64
+	if err := pool.QueryRow(ctx, `SELECT key_generation FROM offline_checkpoints
+        WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3`, target.IsolationDomainID, target.SessionID, target.CheckpointID).Scan(&generation); err != nil || generation != 2 {
+		t.Fatal("missing rotated checkpoint", err)
+	}
 }
 
 type rejectLauncher struct{ t *testing.T }
