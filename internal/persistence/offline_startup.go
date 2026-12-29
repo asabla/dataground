@@ -14,7 +14,7 @@ import (
 // BeginWorkspaceStartup releases only the archive. The consumption correlation
 // identifies the sole permitted launch, even if its acknowledgement is lost.
 func (s *OfflineCheckpointStore) BeginWorkspaceStartup(ctx context.Context, t authz.CheckpointTarget, credential []byte, verify func(context.Context) ([32]byte, error)) ([]byte, string, error) {
-	data, id, err := s.consume(ctx, t, credential, authz.RestoreWorkspaceCheckpoint, verify, true)
+	data, id, err := s.consume(ctx, t, credential, s.restoreAction(), verify, true)
 	defer clear(data)
 	if err != nil {
 		return nil, "", err
@@ -45,7 +45,7 @@ func (s *OfflineCheckpointStore) startup(ctx context.Context, t authz.Checkpoint
 	if verify == nil {
 		return "", nil, authz.ErrInvalid
 	}
-	attempt, err := s.enter(ctx, t, credential, authz.RestoreWorkspaceCheckpoint)
+	attempt, err := s.enter(ctx, t, credential, s.restoreAction())
 	if err != nil {
 		return "", nil, err
 	}
@@ -66,8 +66,8 @@ func (s *OfflineCheckpointStore) startup(ctx context.Context, t authz.Checkpoint
             LEFT JOIN offline_checkpoint_attachments a USING (isolation_domain_id,session_id,checkpoint_id)
             WHERE c.isolation_domain_id=$1 AND c.session_id=$2 AND c.checkpoint_id=$3
               AND c.staged_startup AND a.checkpoint_id IS NULL
-              AND d.actor_id=$4 AND d.actor_kind=$5 AND d.outcome='allowed' AND d.action='restoreWorkspaceCheckpoint'`,
-			t.IsolationDomainID, t.SessionID, t.CheckpointID, attempt.actor.ID(), attempt.actor.Kind()).Scan(&id)
+              AND d.actor_id=$4 AND d.actor_kind=$5 AND d.outcome='allowed' AND d.action=$6`,
+			t.IsolationDomainID, t.SessionID, t.CheckpointID, attempt.actor.ID(), attempt.actor.Kind(), attempt.action).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrCheckpointUnavailable
 		}

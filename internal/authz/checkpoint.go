@@ -14,9 +14,13 @@ const CheckpointContract = "dataground.offline-checkpoint/v1"
 
 const WorkspaceCheckpointContract = "dataground.offline-checkpoint/v2"
 
+const HistoryCheckpointContract = "dataground.offline-checkpoint/v3"
+
 type CheckpointAction string
 
 const (
+	SaveHistoryCheckpoint      CheckpointAction = "saveHistoryCheckpoint"
+	RestoreHistoryCheckpoint   CheckpointAction = "restoreHistoryCheckpoint"
 	SaveCheckpoint             CheckpointAction = "saveCheckpoint"
 	RestoreCheckpoint          CheckpointAction = "restoreCheckpoint"
 	SaveWorkspaceCheckpoint    CheckpointAction = "saveWorkspaceCheckpoint"
@@ -25,6 +29,8 @@ const (
 
 func (a CheckpointAction) Contract() string {
 	switch a {
+	case SaveHistoryCheckpoint, RestoreHistoryCheckpoint:
+		return HistoryCheckpointContract
 	case SaveCheckpoint, RestoreCheckpoint:
 		return CheckpointContract
 	case SaveWorkspaceCheckpoint, RestoreWorkspaceCheckpoint:
@@ -62,6 +68,11 @@ func NewCheckpointPolicy(target CheckpointTarget, id string, source []byte) (*Ch
 // permit for continuation metadata must never grant access to workspace files.
 func NewWorkspaceCheckpointPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
 	return newCheckpointPolicy(WorkspaceCheckpointContract, target, id, source)
+}
+
+// NewHistoryCheckpointPolicy is the only policy that can retain native transcripts.
+func NewHistoryCheckpointPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
+	return newCheckpointPolicy(HistoryCheckpointContract, target, id, source)
 }
 
 func newCheckpointPolicy(contract string, target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {

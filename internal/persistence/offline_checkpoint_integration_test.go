@@ -272,3 +272,46 @@ func TestOfflineCheckpointWorkspaceRequiresExplicitAuthority(t *testing.T) {
 		t.Fatal("downgrade lost snapshot history", err)
 	}
 }
+
+func TestOfflineCheckpointHistoryRequiresSeparatePolicy(t *testing.T) {
+	ctx := t.Context()
+	f := newCheckpointFixture(t)
+	old, err := authz.NewWorkspaceCheckpointPolicy(f.target, "files", []byte(`permit(principal,action,resource);`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := f.store(t, f.pool)
+	history := store.WithNativeHistory()
+	token := []byte("owner")
+	for _, legacy := range []*authz.CheckpointPolicy{f.policy, old} {
+		f.policy = legacy
+		if err := history.SaveWorkspaceCheckpoint(ctx, f.target, token, func(context.Context) ([32]byte, []byte, error) {
+			t.Fatal("old permit reached history")
+			return [32]byte{}, nil, nil
+		}); !errors.Is(err, authz.ErrUnavailable) {
+			t.Fatal(err)
+		}
+	}
+	f.policy, err = authz.NewHistoryCheckpointPolicy(f.target, "history", []byte(`permit(principal,action,resource);`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := history.SaveWorkspaceCheckpoint(ctx, f.target, token, prepareCheckpoint); err != nil {
+		t.Fatal(err)
+	}
+	f.policy = old
+	if data, err := store.ConsumeWorkspaceCheckpoint(ctx, f.target, token, verifyCheckpoint); data != nil || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
+		t.Fatal("workspace store released native history", err)
+	}
+	if data, err := history.ConsumeWorkspaceCheckpoint(ctx, f.target, token, verifyCheckpoint); data != nil || !errors.Is(err, authz.ErrUnavailable) {
+		t.Fatal("legacy policy released native history", err)
+	}
+	db, err := persistence.OpenSQL(ctx, testDatabaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := persistence.MigrateDownTo(ctx, db, 95); err == nil || !strings.Contains(err.Error(), "cannot discard offline checkpoint history") {
+		t.Fatal("downgrade lost history", err)
+	}
+}

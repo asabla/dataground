@@ -46,7 +46,7 @@ func (v *OfflineVault) StartWorkspaceRestore(ctx context.Context, scope OfflineS
 	if ctx == nil || v == nil || v.startup == nil || !target.Valid() || launcher == nil {
 		return nil, ErrCheckpoint
 	}
-	destination := workspaceDestination{scope: scope, withWorkspace: true}
+	destination := workspaceDestination{scope: scope, withWorkspace: true, history: v.history}
 	archive, attempt, err := v.startup.BeginWorkspaceStartup(ctx, target, credential, destination.verify)
 	defer clear(archive)
 	if err != nil {
@@ -112,5 +112,5 @@ func (v *OfflineVault) attach(ctx context.Context, scope OfflineScope, target au
 		_ = transport.Session.Close()
 		return nil, err
 	}
-	return resumeSaved(ctx, transport.Session, scope, saved)
+	return v.resumeSaved(ctx, transport.Session, scope, saved)
 }
