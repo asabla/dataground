@@ -39,7 +39,7 @@ func (s *Session) Retire(ctx context.Context, expectedVersion int64) (*RetiredTu
 	if len(s.turn.Events()) != 0 {
 		return nil, dgruntime.ErrTurnEventsPending
 	}
-	retirement, err := s.gateway.repository.RetireSteeringTurn(ctx, s.target, expectedVersion, outcome)
+	retirement, err := s.gateway.repository.RetireSteeringTurn(ctx, s.target, expectedVersion, outcome, s.owner)
 	if err != nil {
 		return nil, err
 	}
@@ -60,9 +60,10 @@ func (r *RetiredTurn) AttachNext(ctx context.Context, turnID string, next dgrunt
 		return nil, persistence.ErrSteeringConflict
 	}
 	gateway := r.previous.gateway
-	target, err := gateway.repository.ContinueSteeringTurn(ctx, r.retirement, turnID)
+	owner := persistence.NewSteeringOwner()
+	target, err := gateway.repository.ContinueSteeringTurn(ctx, r.retirement, turnID, owner, successor.SteeringBinding())
 	if err != nil {
 		return nil, err
 	}
-	return &Session{target: target, turn: successor, gateway: gateway, retired: new(atomic.Bool)}, nil
+	return &Session{target: target, turn: successor, owner: owner, gateway: gateway, retired: new(atomic.Bool)}, nil
 }

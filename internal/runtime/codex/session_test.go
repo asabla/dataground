@@ -181,8 +181,11 @@ func TestSessionOwnsSequentialTurnsAndFreezesOldHandles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	one := first.(dgruntime.SteeringTurn)
+	one := first.(dgruntime.BoundSteeringTurn)
 	two := second.(dgruntime.SteeringSuccessor)
+	if one.SteeringBinding() == ([32]byte{}) || two.SteeringBinding() == one.SteeringBinding() || two.SteeringBinding() == ([32]byte{}) {
+		t.Fatal("native turns did not have distinct bindings")
+	}
 	if !two.Follows(one) || two.Follows(two) {
 		t.Fatal("second turn did not identify its immediate predecessor")
 	}

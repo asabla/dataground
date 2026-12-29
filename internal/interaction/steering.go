@@ -22,25 +22,34 @@ type CurrentPolicy func(context.Context, authz.SteeringTarget) *authz.SteeringPo
 
 type Session struct {
 	target  authz.SteeringTarget
-	turn    dgruntime.SteeringTurn
+	turn    dgruntime.BoundSteeringTurn
+	owner   persistence.SteeringOwner
 	gateway *Gateway
 	retired *atomic.Bool
 }
 
 // Bind requires the owner to supply the exact platform target and live turn.
 // Only the initial binding goes through Bind. Successors require retirement.
-func (g *Gateway) Bind(ctx context.Context, target authz.SteeringTarget, turn dgruntime.Turn) (*Session, error) {
+func (g *Gateway) Bind(ctx context.Context, target authz.SteeringTarget, turn dgruntime.Turn, owner persistence.SteeringOwner) (*Session, error) {
 	if ctx == nil || g == nil || g.repository == nil || g.policy == nil || !target.Valid() {
 		return nil, authz.ErrInvalid
 	}
-	active, ok := turn.(dgruntime.SteeringTurn)
+	active, ok := turn.(dgruntime.BoundSteeringTurn)
 	if !ok {
 		return nil, dgruntime.ErrSteeringUnsupported
 	}
-	if err := g.repository.BindSteeringTurn(ctx, target); err != nil {
+	if err := g.repository.BindSteeringTurn(ctx, target, owner, active.SteeringBinding()); err != nil {
 		return nil, err
 	}
-	return &Session{target: target, turn: active, gateway: g, retired: new(atomic.Bool)}, nil
+	return &Session{target: target, turn: active, owner: owner, gateway: g, retired: new(atomic.Bool)}, nil
+}
+
+// Heartbeat must be driven by the worker, independently of controller traffic.
+func (s *Session) Heartbeat(ctx context.Context) (time.Time, error) {
+	if s == nil || s.turn == nil {
+		return time.Time{}, authz.ErrInvalid
+	}
+	return s.gateway.repository.RenewSteeringOwner(ctx, s.target, s.owner)
 }
 
 type Command struct {
@@ -77,7 +86,7 @@ func (s *Session) admit(ctx context.Context, principal authn.Principal, connecti
 		return persistence.SteeringReceipt{}, nil, err
 	}
 	digest := sha256.Sum256([]byte(command.Text))
-	return s.gateway.repository.AdmitSteering(ctx, entry, digest, s.turn == nil)
+	return s.gateway.repository.AdmitSteering(ctx, entry, digest, s.owner)
 }
 
 func (c *Connection) Steer(ctx context.Context, credential []byte, command Command) (persistence.SteeringReceipt, error) {
@@ -108,6 +117,11 @@ func (c *Connection) Steer(ctx context.Context, credential []byte, command Comma
 			receipt.Status = persistence.SteeringWithheld
 		}
 		return receipt, err
+	}
+	// Permission is already recorded. Losing the lease here must leave
+	// the receipt ambiguous, just like losing the worker during delivery.
+	if err := session.gateway.repository.CheckSteeringOwner(ctx, session.target, session.owner); err != nil {
+		return receipt, persistence.ErrSteeringUnknown
 	}
 	if err := session.turn.Steer(ctx, command.Text); err != nil {
 		return receipt, persistence.ErrSteeringUnknown

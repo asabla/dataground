@@ -12,10 +12,13 @@ import (
 // no command authority beyond the worker's existing interaction contract.
 type sessionTurn struct {
 	*Client
+	binding  [32]byte
 	steering bool // protected by stateMu
 }
 
 var _ dgruntime.SteeringSuccessor = (*sessionTurn)(nil)
+
+func (turn *sessionTurn) SteeringBinding() [32]byte { return turn.binding }
 
 func (turn *sessionTurn) Follows(previous dgruntime.SteeringTurn) bool {
 	prior, ok := previous.(*sessionTurn)

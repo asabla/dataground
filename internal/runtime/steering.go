@@ -23,10 +23,17 @@ type SteeringTurn interface {
 	Steer(context.Context, string) error
 }
 
+// BoundSteeringTurn identifies one adapter handle across worker changes.
+// The random binding must never be derived from native routing identifiers.
+type BoundSteeringTurn interface {
+	SteeringTurn
+	SteeringBinding() [32]byte
+}
+
 // SteeringSuccessor lets an owner verify the immediate successor on the
 // same runtime session without exporting native routing identifiers.
 type SteeringSuccessor interface {
-	SteeringTurn
+	BoundSteeringTurn
 	Follows(previous SteeringTurn) bool
 }
 

@@ -21,12 +21,15 @@ import (
 
 type syntheticSteeringTurn struct {
 	dgruntime.Turn
+	binding  [32]byte
 	previous dgruntime.SteeringTurn
 	events   chan dgruntime.Event
 	terminal error
 	calls    atomic.Int32
 	send     func(context.Context, string) error
 }
+
+func (turn *syntheticSteeringTurn) SteeringBinding() [32]byte { return turn.binding }
 
 func (turn *syntheticSteeringTurn) Steer(ctx context.Context, text string) error {
 	turn.calls.Add(1)
@@ -52,6 +55,7 @@ func (a steeringAccounts) Authenticate(_ context.Context, token []byte) (authn.P
 }
 
 type steeringFixture struct {
+	owner    persistence.SteeringOwner
 	accounts steeringAccounts
 	ctx      context.Context
 	pool     *pgxpool.Pool
@@ -97,7 +101,7 @@ func newSteeringFixture(t *testing.T) *steeringFixture {
 	if _, err := pool.Exec(ctx, `UPDATE service_revisions SET state='published' WHERE isolation_domain_id=$1 AND id=$2`, scope, target.RevisionID); err != nil {
 		t.Fatal(err)
 	}
-	return &steeringFixture{accounts: steeringAccounts{"first": actor}, ctx: ctx, pool: pool, repo: repo, target: target, actor: actor, turn: &syntheticSteeringTurn{}}
+	return &steeringFixture{accounts: steeringAccounts{"first": actor}, ctx: ctx, pool: pool, repo: repo, target: target, actor: actor, owner: persistence.NewSteeringOwner(), turn: &syntheticSteeringTurn{binding: sha256.Sum256([]byte(target.TurnID))}}
 }
 
 func (f *steeringFixture) gateway(t *testing.T, repo *persistence.Repository) *interaction.Gateway {
@@ -118,7 +122,7 @@ func (f *steeringFixture) bind(t *testing.T, source string) *interaction.Connect
 		t.Fatal(err)
 	}
 	f.policy = func(context.Context, authz.SteeringTarget) *authz.SteeringPolicy { return policy }
-	f.session, err = f.gateway(t, f.repo).Bind(f.ctx, f.target, f.turn)
+	f.session, err = f.gateway(t, f.repo).Bind(f.ctx, f.target, f.turn, f.owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +156,7 @@ func TestSteeringReceiptsSurviveReconnectWithoutReissuingInput(t *testing.T) {
 		t.Fatal("incorrect receipt", err)
 	}
 	restarted := f.gateway(t, persistence.NewRepository(f.pool))
-	if _, err := restarted.Bind(f.ctx, f.target, &syntheticSteeringTurn{}); !errors.Is(err, persistence.ErrSteeringConflict) {
+	if _, err := restarted.Bind(f.ctx, f.target, &syntheticSteeringTurn{}, persistence.NewSteeringOwner()); !errors.Is(err, persistence.ErrSteeringConflict) {
 		t.Fatal("session rebound after restart", err)
 	}
 	replayed, err := restarted.Recover(f.ctx, f.target, []byte("first"), command)
@@ -297,7 +301,7 @@ func TestSteeringCannotCombineControllersOrBypassAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, reservation, err := f.repo.AdmitSteering(f.ctx, entry, sha256.Sum256([]byte(cmd.Text)), false)
+	_, reservation, err := f.repo.AdmitSteering(f.ctx, entry, sha256.Sum256([]byte(cmd.Text)), f.owner)
 	if err != nil || reservation == nil {
 		t.Fatal("missing reservation", err)
 	}

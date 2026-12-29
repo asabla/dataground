@@ -78,6 +78,9 @@ func (s *Session) Connect(ctx context.Context, credential []byte) (*Connection, 
 	if s.retired.Load() {
 		return nil, ErrDisconnected
 	}
+	if err := s.gateway.repository.CheckSteeringOwner(ctx, s.target, s.owner); err != nil {
+		return nil, err
+	}
 	return &Connection{session: s, actorID: principal.ID(), actorKind: principal.Kind(), id: identity.New("con"), closed: new(atomic.Bool)}, nil
 }
 

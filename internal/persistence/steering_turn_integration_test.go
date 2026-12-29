@@ -35,12 +35,6 @@ func TestSteeringHandoffPreservesVersionAndReceiptScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	if err := persistence.MigrateDownTo(f.ctx, database, 89); err != nil {
-		t.Fatal(err)
-	}
-	if err := persistence.MigrateUp(f.ctx, database); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := f.session.Retire(f.ctx, 0); !errors.Is(err, persistence.ErrSteeringConflict) {
 		t.Fatal("stale version retired turn", err)
 	}
@@ -56,7 +50,7 @@ func TestSteeringHandoffPreservesVersionAndReceiptScope(t *testing.T) {
 	}
 	target := f.target
 	target.TurnID = identity.New("trn")
-	next := &syntheticSteeringTurn{previous: f.turn, terminal: dgruntime.ErrTurnInterrupted}
+	next := &syntheticSteeringTurn{binding: sha256.Sum256([]byte(target.TurnID)), previous: f.turn, terminal: dgruntime.ErrTurnInterrupted}
 	if _, err := retired.AttachNext(f.ctx, target.TurnID, &syntheticSteeringTurn{}); !errors.Is(err, persistence.ErrSteeringConflict) {
 		t.Fatal("unrelated native turn accepted", err)
 	}
@@ -100,7 +94,7 @@ func TestSteeringHandoffPreservesVersionAndReceiptScope(t *testing.T) {
 	if got, err := f.gateway(t, f.repo).Recover(f.ctx, f.target, credential, cmd); err != nil || got != original || f.turn.calls.Load() != 1 || next.calls.Load() != 1 {
 		t.Fatal("history crossed turns or repeated input", err)
 	}
-	if err := persistence.MigrateDownTo(f.ctx, database, 89); err == nil || !strings.Contains(err.Error(), "cannot discard steering handoff history") {
+	if err := persistence.MigrateDownTo(f.ctx, database, 89); err == nil || !strings.Contains(err.Error(), "cannot discard steering ownership history") {
 		t.Fatal("downgrade lost history", err)
 	}
 }
@@ -142,7 +136,7 @@ func TestSteeringRetirementWithholdsOnlyUnclaimedReservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, reserved, err := f.repo.AdmitSteering(f.ctx, entry, sha256.Sum256([]byte(cmd.Text)), false)
+	_, reserved, err := f.repo.AdmitSteering(f.ctx, entry, sha256.Sum256([]byte(cmd.Text)), f.owner)
 	if err != nil || reserved == nil {
 		t.Fatal(err)
 	}
