@@ -70,6 +70,24 @@ The internal `dataground.session-steering-policy/v1` evaluator binds a Cedar pol
 
 Each authenticated human or service principal needs an explicit allow at both `entry` and `effect`. The two decisions must use the same actor and command. A missing or mismatched snapshot and any Cedar evaluation error yield an unavailable outcome. A broad permit cannot grant control to a sandbox workload. This evaluator is independent of the public API policy and supplies no default grant.
 
+### Durable steering receipts
+
+The internal [controller](../../internal/interaction/steering.go) mediates steering for one owner-supplied active turn per platform session. The owner must supply the authenticated principal, trusted current policy source and exact binding between platform identifiers and the native handle. PostgreSQL schema 89 requires a published service revision and records that binding once. An ordinary invocation turn lacks the required capability. Another owner cannot rebind the same platform session after a restart.
+
+A connection gets a server-generated ID. Its first command uses client sequence 1. The session starts at version 0. A new command must use the next client sequence and the current session version. The journal serializes admission on the session row. A numbered reservation advances the session version by one and consumes that client sequence. A competing writer sees a conflict or an unconfirmed delivery. The journal stores a SHA-256 digest of the exact text for replay matching. Treat this digest as sensitive metadata. Neither the decision records nor the receipts contain the text.
+
+The owner resolves policy at entry and again under the revision lock before delivery. The policy source must return the current snapshot promptly without acquiring a conflicting database lock. Each phase records the initiating principal and kind, connection, command, scope, sequences, correlation ID, decision and available policy identity. Only the original reservation can authorize a native call. A decision recording failure prevents delivery. The caller can distinguish three receipt states.
+
+| Status | Meaning |
+| --- | --- |
+| `acknowledged` | Native acknowledgement was durably recorded. Turn completion and output remain independent. |
+| `withheld` | The effect decision denied delivery or could not establish permission. A later grant requires a new command. |
+| `unknown` | The command was reserved and has no definitive recorded result. This includes in-flight work, process loss and failed acknowledgement storage. Further steering stays blocked. |
+
+After reconnect, exact replay requires current entry permission and the original actor, command ID, client sequence, expected version and text. It preserves the original receipt attribution. A new connection starts its own sequence for new commands. `interaction.Recover` reads a receipt without a native handle and cannot reserve or issue work. There is no automatic retry or operator override for an unknown result. Downgrade refuses to discard retained steering history.
+
+[PostgreSQL integration tests](../../internal/persistence/session_steering_integration_test.go) use a synthetic turn. The journal orders steering commands only. Public session creation, authenticated connection management, owner leases, handoff across turns, a shared event stream for all command types, controlled recovery of ambiguous effects and public steering remain outstanding. This path is separate from the governed invocation worker.
+
 ## Sequential Codex turns
 
 Adapters that expose the separate sequential session contract and report cumulative session usage can run `runtimetest.RunSequentialSession`. The fixture holds the first turn open, delivers a usage snapshot and completion when released, then starts a second turn on the same native session. The shared assertions cover concurrent admission, unread event fencing, fixed session configuration, turn-local sequence and cumulative usage, and interrupt authority on the active turn. The Codex fixture also sends delayed usage from the retired turn and verifies exact native thread and interrupt targets.
