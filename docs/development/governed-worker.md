@@ -69,6 +69,8 @@ DATAGROUND_LOCAL_RUNTIME_TOPOLOGY_ROOT='/absolute/private/topology-root'
 DATAGROUND_LOCAL_RUNTIME_DOCKER_BINARY='/absolute/path/to/docker'
 ```
 
+All local profiles require each verifier field exactly once with its documented name, including the fields inside `scope`. The worker rejects ambiguous or unexpected fields before observing the gateway.
+
 The supervisor publication, local image identity and configuration digest must match the verified v2 receipt. The execution plan must use the accepted Codex image and strict policy digest `sha256:a1d56c0470c3264c4c37183352d783ebb67911d92ef2eb6ec5f7c76c61f69f39`. A version 1 policy, different image, different model, missing strict field or certification claim fails before deployment observation or placement. The worker checks expiry again after observation, within the existing overall 75-second verification deadline.
 
 The deployment identifiers refer to the current gateway, not the already-cleaned diagnostic run. Use the [operator-owned gateway command](development-gateway.md) to prepare the checked host-network topology and retain its owner-only workspace under `dg-runtime-topology-<current-deployment-run-id>`. The mounted configuration must have been staged more than one second before that process started. The observer requires a supported local Linux filesystem, a stable trusted host clock, access to the gateway process's `/proc` records and the local Docker socket. The ordinary bridged local Compose profile cannot satisfy this binding.

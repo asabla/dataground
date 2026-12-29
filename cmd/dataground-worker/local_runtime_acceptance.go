@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -185,18 +183,22 @@ func (checker *localRuntimeAcceptanceChecker) Check(ctx context.Context) error {
 	return err
 }
 
-func (checker *localRuntimeAcceptanceChecker) check(ctx context.Context) (localRuntimeAcceptanceProof, error) {
-	if checker == nil || ctx == nil || !checker.config.valid() {
-		return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-	}
+func (checker *localRuntimeAcceptanceChecker) unavailable() bool {
 	checker.mu.Lock()
-	closed := checker.closed || checker.deploymentFailed
-	checker.mu.Unlock()
-	if closed {
+	defer checker.mu.Unlock()
+	return checker.closed || checker.deploymentFailed
+}
+
+func (checker *localRuntimeAcceptanceChecker) check(ctx context.Context) (localRuntimeAcceptanceProof, error) {
+	if checker == nil || ctx == nil || ctx.Err() != nil || !checker.config.valid() || checker.unavailable() {
 		return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
 	}
 	config := checker.config
-	arguments := []string{localRuntimeVerifier, "verify", config.envelopeFile, config.trustFile, config.evidenceDirectory, config.trustSHA256, config.sourceRevision, config.envelopeSHA256, config.target.isolationDomainID, config.target.serviceID, config.target.revisionID, strconv.FormatUint(config.minimumGeneration, 10)}
+	arguments := []string{
+		localRuntimeVerifier, "verify", config.envelopeFile, config.trustFile, config.evidenceDirectory,
+		config.trustSHA256, config.sourceRevision, config.envelopeSHA256, config.target.isolationDomainID,
+		config.target.serviceID, config.target.revisionID, strconv.FormatUint(config.minimumGeneration, 10),
+	}
 	if len(config.rejectedIDs) > 0 {
 		arguments = append(arguments, strings.Join(config.rejectedIDs, ","))
 	}
@@ -213,92 +215,15 @@ func (checker *localRuntimeAcceptanceChecker) check(ctx context.Context) (localR
 	if err != nil || len(output) == 0 || len(output) > maximumAcceptanceOutput || ctx.Err() != nil {
 		return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
 	}
-	var receipt struct {
-		AcceptanceID string `json:"acceptanceId"`
-		Generation   uint64 `json:"generation"`
-		Scope        struct {
-			IsolationDomainID string `json:"isolationDomainId"`
-			ServiceID         string `json:"serviceId"`
-			RevisionID        string `json:"revisionId"`
-		} `json:"scope"`
-		Profile                  string          `json:"profile"`
-		Image                    string          `json:"image"`
-		Model                    string          `json:"model"`
-		ExpiresAt                string          `json:"expiresAt"`
-		CertificationEligible    *bool           `json:"certificationEligible"`
-		DeploymentScope          string          `json:"deploymentScope"`
-		SupervisorImage          json.RawMessage `json:"supervisorImage"`
-		SupervisorLocalImageID   json.RawMessage `json:"supervisorLocalImageId"`
-		GatewayConfigSHA256      json.RawMessage `json:"gatewayConfigSHA256"`
-		EnforcementDigest        json.RawMessage `json:"enforcementDigest"`
-		WorkspaceSourceContract  json.RawMessage `json:"workspaceSourceContract"`
-		NativeOwnerContract      json.RawMessage `json:"nativeOwnerContract"`
-		WorkspaceChangesContract json.RawMessage `json:"workspaceChangesContract"`
+	proof, err := config.verifyReceipt(output, time.Now())
+	if err != nil {
+		return localRuntimeAcceptanceProof{}, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(output))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&receipt); err != nil {
+	if config.strict != nil && checker.checkDeployment(ctx) != nil {
 		return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
 	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+	if checker.unavailable() || ctx.Err() != nil || !time.Now().Before(proof.expiresAt) {
 		return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
 	}
-	expires, err := time.Parse(time.RFC3339Nano, receipt.ExpiresAt)
-	if err != nil || !time.Now().Before(expires) ||
-		!localAcceptanceIDPattern.MatchString(receipt.AcceptanceID) ||
-		receipt.Generation < config.minimumGeneration || receipt.Generation > maximumSafeJSONInteger ||
-		slices.Contains(config.rejectedIDs, receipt.AcceptanceID) ||
-		receipt.Scope.IsolationDomainID != config.target.isolationDomainID ||
-		receipt.Scope.ServiceID != config.target.serviceID || receipt.Scope.RevisionID != config.target.revisionID ||
-		receipt.Profile != string(config.profile) || receipt.Image != config.image || receipt.Model != config.model ||
-		receipt.CertificationEligible == nil || *receipt.CertificationEligible || receipt.DeploymentScope != "loopback-development-only" {
-		return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-	}
-	if config.profile.sourceEnabled() {
-		var contract string
-		if json.Unmarshal(receipt.WorkspaceSourceContract, &contract) != nil || contract != "dataground.workspace-source-materialization/v1" {
-			return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-		}
-	} else if len(receipt.WorkspaceSourceContract) != 0 {
-		return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-	}
-	for _, helper := range []struct {
-		field    json.RawMessage
-		expected string
-	}{{receipt.NativeOwnerContract, "dataground.native-owner/v1"}, {receipt.WorkspaceChangesContract, "dataground.workspace-changes/v1"}} {
-		if config.profile.exportEnabled() {
-			var contract string
-			if json.Unmarshal(helper.field, &contract) != nil || contract != helper.expected {
-				return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-			}
-		} else if len(helper.field) != 0 {
-			return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-		}
-	}
-	strictFields := []json.RawMessage{receipt.SupervisorImage, receipt.SupervisorLocalImageID, receipt.GatewayConfigSHA256, receipt.EnforcementDigest}
-	if config.strict == nil {
-		for _, field := range strictFields {
-			if len(field) != 0 {
-				return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-			}
-		}
-	} else {
-		expected := []string{config.strict.supervisorImage, config.strict.topology.SupervisorLocalImageID, config.strict.topology.GatewayConfigSHA256, strictLocalEnforcementDigest}
-		for index, field := range strictFields {
-			var value string
-			if json.Unmarshal(field, &value) != nil || value != expected[index] {
-				return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-			}
-		}
-		if checker.checkDeployment(ctx) != nil {
-			return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-		}
-	}
-	checker.mu.Lock()
-	closed = checker.closed || checker.deploymentFailed
-	checker.mu.Unlock()
-	if closed || ctx.Err() != nil || !time.Now().Before(expires) {
-		return localRuntimeAcceptanceProof{}, ErrRuntimeCertificationUnavailable
-	}
-	return localRuntimeAcceptanceProof{receipt.AcceptanceID, receipt.Generation, expires}, nil
+	return proof, nil
 }
