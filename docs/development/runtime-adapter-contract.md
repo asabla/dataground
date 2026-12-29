@@ -58,7 +58,11 @@ An active turn can implement the optional internal `runtime.SteeringTurn` interf
 
 The [sequential fixture](../../internal/runtime/runtimetest/session.go) runs with steering both enabled and disabled in the deterministic test model. When `SequentialSessionFixture.Steering` is enabled, verify exactly one unchanged `SteeringText` on the second turn before its interrupt. Retired and interrupted handles must reject input. So must cancelled requests, invalid UTF-8, blank text and inputs over 64 KiB. The bound applies to each text input before encoding. A second command while the first awaits acknowledgement must return `ErrSteeringPending`.
 
-These tests supply internal adapter evidence only. Public steering requires controller authorization, ordering, durable command receipts, audit, replay and a declared release capability.
+Codex sequential sessions use the pinned [`turn/steer` request](https://github.com/openai/codex/blob/4c70bff480af37b1bf1a9b352b8341060fe55755/codex-rs/app-server-protocol/schema/json/v2/TurnSteerParams.json) with the owning thread and expected active turn. The writer rechecks liveness after acquiring the transport. The [acknowledgement](https://github.com/openai/codex/blob/4c70bff480af37b1bf1a9b352b8341060fe55755/codex-rs/app-server-protocol/schema/json/v2/TurnSteerResponse.json) must identify the same turn. Session handoff waits for outstanding commands, even after a terminal event. A native rejection leaves interruption available. A missing acknowledgement after dispatch or conflicting identity closes the session. The command deadline is the earlier of the caller's deadline and five seconds. The one-shot invocation adapter continues to report steering as unsupported.
+
+The offline `TestNativeCodexQuestion/steering` case uses a pending question to keep one native turn active. Both binaries in the compatibility workflow must acknowledge steering on that thread, preserve the unanswered question and interrupt the same turn. The test checks one native steering request, one turn and zero answers. It uses synthetic responses and cannot establish how a model would apply the instruction.
+
+These checks supply internal adapter evidence only. Public steering requires controller authorization, ordering, durable command receipts, audit, replay and a declared release capability.
 
 ## Sequential Codex turns
 

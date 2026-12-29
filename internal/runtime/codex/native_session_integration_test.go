@@ -255,7 +255,7 @@ type nativeSessionInput struct {
 	io.WriteCloser
 	mu                              sync.Mutex
 	initializations, threads, turns int
-	questionAnswers                 int
+	questionAnswers, steers         int
 	thread                          string
 	scopeChanged                    bool
 }
@@ -282,6 +282,11 @@ func (input *nativeSessionInput) Write(data []byte) (int, error) {
 		input.initializations++
 	case "thread/start":
 		input.threads++
+	case "turn/steer":
+		input.steers++
+		if frame.Params.ThreadID == "" || frame.Params.ThreadID != input.thread {
+			input.scopeChanged = true
+		}
 	case "turn/start":
 		input.turns++
 		if frame.Params.ThreadID == "" || (input.thread != "" && input.thread != frame.Params.ThreadID) {

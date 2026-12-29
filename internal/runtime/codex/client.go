@@ -158,6 +158,9 @@ func newTurnClient(transport *connection) *Client {
 func (client *Client) Events() <-chan dgruntime.Event { return client.events }
 
 func (client *Client) Interrupt(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	client.stateMu.Lock()
 	threadID, turnID := client.threadID, client.turnID
 	if client.interactionsClosed {
@@ -309,6 +312,10 @@ func approvalPolicy(mode dgruntime.ApprovalMode) string {
 }
 
 func (client *connection) request(ctx context.Context, method string, params any, target any) error {
+	return client.requestGuarded(ctx, method, params, target, nil)
+}
+
+func (client *connection) requestGuarded(ctx context.Context, method string, params any, target any, guard func() error) error {
 	client.connectionMu.Lock()
 	client.nextID++
 	id := client.nextID
@@ -316,7 +323,14 @@ func (client *connection) request(ctx context.Context, method string, params any
 	client.pending[id] = response
 	client.connectionMu.Unlock()
 
-	if err := client.write(ctx, map[string]any{"id": id, "method": method, "params": params}); err != nil {
+	// The reader consumes a delivered response. A rejected or cancelled
+	// write can also finish the request without ever receiving one.
+	defer func() {
+		client.connectionMu.Lock()
+		delete(client.pending, id)
+		client.connectionMu.Unlock()
+	}()
+	if err := client.writeGuarded(ctx, map[string]any{"id": id, "method": method, "params": params}, guard); err != nil {
 		return err
 	}
 	select {

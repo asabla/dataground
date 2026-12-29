@@ -163,5 +163,8 @@ func (client *Client) startTurn(ctx context.Context, request dgruntime.StartRequ
 	}
 	client.turnID = turnResponse.Turn.ID
 	client.stateMu.Unlock()
+	if client.sequential {
+		return &sessionTurn{Client: client}, nil
+	}
 	return client, nil
 }
