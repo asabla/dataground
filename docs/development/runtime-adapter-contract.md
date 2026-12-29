@@ -24,7 +24,7 @@ Place `runtimetest.NativeCanary` in private native identifiers, activity command
 
 The [runtime family matrix](../implementation/runtime-family-readiness.md) tracks required capabilities, evidence levels and independent adapter milestones.
 
-This kit covers an internal invocation boundary. It does not certify a live runtime, provider, deployment, or capability manifest. It does not yet test resume, steering, runtime artifact events, artifact storage, structured output enforcement, or Hermes profile operations. Those boundaries need their own tests and accepted evidence before a release claim.
+This kit covers an internal invocation boundary. It does not certify a live runtime, provider, deployment, or capability manifest. Resume, runtime artifact events, artifact storage, structured output enforcement and Hermes profile operations still require separate coverage. Those boundaries need their own tests and accepted evidence before a release claim.
 
 The Codex fixture enables the internal experimental question path to test its semantics. This does not change the checked development profile's unsupported question classification or enable questions in ordinary governed execution. Claude Code, OpenCode, and Hermes adapters are still absent. Their required family capabilities and live differential tests remain release work. The existing OpenShell runtime evidence and certification checks remain separate gates; passing this kit supplies no accepted runtime-conformance record or v1.0 release acceptance.
 
@@ -51,6 +51,14 @@ A full byte or entry budget fails with the existing safe runtime protocol classi
 Focused tests cover stalled consumers with large native snapshots, byte exhaustion below the entry limit, entry exhaustion, consumed-byte reuse, concurrent sequence ordering, native reservation release, and terminal-event overflow. These checks establish the development adapter's queue behavior; they do not establish production throughput or complete public SSE/WebSocket acceptance.
 
 The plan-update scenario checks ordered pending, in-progress and completed snapshots, preserved explanation and step content, and adjacent duplicate suppression. `output.plan.updated` remains an internal artifact-bound event; only the governed worker can publish `output.plan.artifact`. The [plan contract](runtime-output.md#plan-updates) defines empty-plan handling, revision limits, safe public counts and the distinction between reported progress and successful execution.
+
+## Mid-turn steering
+
+An active turn can implement the optional internal `runtime.SteeringTurn` interface. `runtime.Steer` reports `ErrSteeringUnsupported` for other turns. Callers must decide how to handle that result under platform policy. The adapter never starts another turn or retries input on the caller's behalf. A successful acknowledgement confirms the target accepted the input. The original turn still owns its event stream, interrupt handle and final outcome.
+
+The [sequential fixture](../../internal/runtime/runtimetest/session.go) runs with steering both enabled and disabled in the deterministic test model. When `SequentialSessionFixture.Steering` is enabled, verify exactly one unchanged `SteeringText` on the second turn before its interrupt. Retired and interrupted handles must reject input. So must cancelled requests, invalid UTF-8, blank text and inputs over 64 KiB. The bound applies to each text input before encoding. A second command while the first awaits acknowledgement must return `ErrSteeringPending`.
+
+These tests supply internal adapter evidence only. Public steering requires controller authorization, ordering, durable command receipts, audit, replay and a declared release capability.
 
 ## Sequential Codex turns
 
