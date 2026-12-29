@@ -60,18 +60,7 @@ func (s *OfflineCheckpointStore) startup(ctx context.Context, t authz.Checkpoint
 	var id string
 	var metadata []byte
 	err = s.authorize(ctx, attempt, authz.CheckpointEffect, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT c.correlation_id
-            FROM offline_checkpoint_consumptions c
-            JOIN offline_checkpoint_decisions d USING (isolation_domain_id,session_id,checkpoint_id,correlation_id,phase)
-            LEFT JOIN offline_checkpoint_attachments a USING (isolation_domain_id,session_id,checkpoint_id)
-            WHERE c.isolation_domain_id=$1 AND c.session_id=$2 AND c.checkpoint_id=$3
-              AND c.staged_startup AND a.checkpoint_id IS NULL
-              AND d.actor_id=$4 AND d.actor_kind=$5 AND d.outcome='allowed' AND d.action=$6`,
-			t.IsolationDomainID, t.SessionID, t.CheckpointID, attempt.actor.ID(), attempt.actor.Kind(), attempt.action).Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrCheckpointUnavailable
-		}
-		if err != nil {
+		if err := pendingOwner(ctx, tx, attempt, &id); err != nil {
 			return err
 		}
 		if claimID != "" && claimID != id {
@@ -107,4 +96,24 @@ func (s *OfflineCheckpointStore) startup(ctx context.Context, t authz.Checkpoint
 		return "", nil, err
 	}
 	return id, metadata, nil
+}
+
+func pendingOwner(ctx context.Context, tx pgx.Tx, attempt checkpointAttempt, id *string) error {
+	t := attempt.target
+	err := tx.QueryRow(ctx, `SELECT COALESCE(r.correlation_id,c.correlation_id)
+            FROM offline_checkpoint_consumptions c
+            JOIN offline_checkpoint_decisions d USING (isolation_domain_id,session_id,checkpoint_id,correlation_id,phase)
+            LEFT JOIN offline_owner_replacements r USING (isolation_domain_id,session_id,checkpoint_id)
+            LEFT JOIN offline_checkpoint_attachments a USING (isolation_domain_id,session_id,checkpoint_id)
+            WHERE c.isolation_domain_id=$1 AND c.session_id=$2 AND c.checkpoint_id=$3
+              AND c.staged_startup AND a.checkpoint_id IS NULL
+              AND d.actor_id=$4 AND d.actor_kind=$5 AND d.outcome='allowed' AND d.action=$6`,
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, attempt.actor.ID(), attempt.actor.Kind(), attempt.action).Scan(id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrCheckpointUnavailable
+	}
+	if err != nil {
+		return err
+	}
+	return nil
 }

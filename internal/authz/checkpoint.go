@@ -16,9 +16,12 @@ const WorkspaceCheckpointContract = "dataground.offline-checkpoint/v2"
 
 const HistoryCheckpointContract = "dataground.offline-checkpoint/v3"
 
+const OwnerRecoveryContract = "dataground.offline-owner-recovery/v1"
+
 type CheckpointAction string
 
 const (
+	ReplaceOfflineOwner        CheckpointAction = "replaceOfflineOwner"
 	SaveHistoryCheckpoint      CheckpointAction = "saveHistoryCheckpoint"
 	RestoreHistoryCheckpoint   CheckpointAction = "restoreHistoryCheckpoint"
 	SaveCheckpoint             CheckpointAction = "saveCheckpoint"
@@ -29,6 +32,8 @@ const (
 
 func (a CheckpointAction) Contract() string {
 	switch a {
+	case ReplaceOfflineOwner:
+		return OwnerRecoveryContract
 	case SaveHistoryCheckpoint, RestoreHistoryCheckpoint:
 		return HistoryCheckpointContract
 	case SaveCheckpoint, RestoreCheckpoint:
@@ -73,6 +78,11 @@ func NewWorkspaceCheckpointPolicy(target CheckpointTarget, id string, source []b
 // NewHistoryCheckpointPolicy is the only policy that can retain native transcripts.
 func NewHistoryCheckpointPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
 	return newCheckpointPolicy(HistoryCheckpointContract, target, id, source)
+}
+
+// Owner replacement requires an independent grant even for the original actor.
+func NewOwnerRecoveryPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
+	return newCheckpointPolicy(OwnerRecoveryContract, target, id, source)
 }
 
 func newCheckpointPolicy(contract string, target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {

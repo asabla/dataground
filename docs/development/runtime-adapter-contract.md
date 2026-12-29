@@ -183,6 +183,12 @@ The [attachment transaction](../../internal/persistence/offline_startup.go) rech
 
 For disposable local fixtures, start one [process owner](../../internal/runtime/codex/offline_owner.go) outside the supervisor with the trusted scope, checkpoint ID and pinned launch function. Supply a separate set of three anonymous pipes to each trusted supervisor through inherited descriptors. Never expose those pipes to the native process. The owner serializes requests, binds the single launch to its attempt and retains the unused transport if the requesting process exits before `Take`. A successful transfer starts a private JSONL relay. From that point a missing reply or supervisor exit cannot reissue ownership. Closing the relay joins the native process. A missing exit confirmation blocks another checkpoint.
 
+### Replacing a stopped process owner
+
+Schema 97 permits a single replacement for an unattached v3 startup. An operator must explicitly configure `WithOwnerRecovery` with an independent `NewOwnerRecoveryPolicy` for `replaceOfflineOwner` and a trusted observer. The observer must establish that the exact scoped attempt can never start or transfer again and its process has exited. For a retained local process, `Retire` withdraws the transport and returns its identity. The trusted parent must also join the native process. A timeout, missing pipe, PID lookup or failed close is insufficient.
+
+Call `ReplaceStoppedOwner` with the original identity, inactive workspace and intact private home. The store verifies current restore and replacement authority, serializes the replacement with competing claims and records the new launch identity before calling the launcher. Only the replacement can then claim the original continuation. A lost commit reply permits observation only. A second replacement or any replacement after attachment is denied. This synthetic boundary has no production host fencing service.
+
 ### Lost native resume acknowledgement
 
 The [offline pipe adapter](../../internal/runtime/codex/offline_resume.go) can reconcile a lost `thread/resume` delivery when the process owner received a valid native response. The owner checks the pinned model, fixture provider, workspace, locked approvals, read-only sandbox, disabled network and idle thread. It sends a digest bound to the launch, request ID, native thread and ordered history over the separate private confirmation pipe. Only the trusted owner may write that pipe. The digest conveys no authority on its own.
