@@ -154,7 +154,7 @@ func (s *OfflineCheckpointStore) save(ctx context.Context, target authz.Checkpoi
 	}
 	limit := 4096
 	if action == authz.SaveWorkspaceCheckpoint {
-		limit += 4 + workspace.MaximumArchiveBytes
+		limit = workspace.MaximumCheckpointBytes
 	}
 	if len(plain) == 0 || len(plain) > limit {
 		return authz.ErrInvalid
@@ -206,28 +206,30 @@ func (s *OfflineCheckpointStore) open(ctx context.Context, tx pgx.Tx, attempt ch
 // Consume releases the private buffer only to the transaction that committed
 // consumption. A missing commit reply must never release a second copy.
 func (s *OfflineCheckpointStore) Consume(ctx context.Context, target authz.CheckpointTarget, credential []byte, verify func(context.Context) ([32]byte, error)) ([]byte, error) {
-	return s.consume(ctx, target, credential, authz.RestoreCheckpoint, verify)
+	plain, _, err := s.consume(ctx, target, credential, authz.RestoreCheckpoint, verify, false)
+	return plain, err
 }
 
 func (s *OfflineCheckpointStore) ConsumeWorkspaceCheckpoint(ctx context.Context, target authz.CheckpointTarget, credential []byte, verify func(context.Context) ([32]byte, error)) ([]byte, error) {
-	return s.consume(ctx, target, credential, authz.RestoreWorkspaceCheckpoint, verify)
+	plain, _, err := s.consume(ctx, target, credential, authz.RestoreWorkspaceCheckpoint, verify, false)
+	return plain, err
 }
 
-func (s *OfflineCheckpointStore) consume(ctx context.Context, target authz.CheckpointTarget, credential []byte, action authz.CheckpointAction, verify func(context.Context) ([32]byte, error)) ([]byte, error) {
+func (s *OfflineCheckpointStore) consume(ctx context.Context, target authz.CheckpointTarget, credential []byte, action authz.CheckpointAction, verify func(context.Context) ([32]byte, error), staged bool) ([]byte, string, error) {
 	if verify == nil {
-		return nil, authz.ErrInvalid
+		return nil, "", authz.ErrInvalid
 	}
 	attempt, err := s.enter(ctx, target, credential, action)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	binding, err := verify(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	aad, err := attempt.associatedData(binding)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var plain []byte
 	err = s.authorize(ctx, attempt, authz.CheckpointEffect, func(tx pgx.Tx) error {
@@ -237,9 +239,9 @@ func (s *OfflineCheckpointStore) consume(ctx context.Context, target authz.Check
 			return err
 		}
 		result, err := tx.Exec(ctx, `INSERT INTO offline_checkpoint_consumptions
-		(isolation_domain_id,session_id,checkpoint_id,correlation_id)
-		VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
-			target.IsolationDomainID, target.SessionID, target.CheckpointID, attempt.correlation)
+		(isolation_domain_id,session_id,checkpoint_id,correlation_id,staged_startup)
+		VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+			target.IsolationDomainID, target.SessionID, target.CheckpointID, attempt.correlation, staged)
 		if err != nil {
 			return err
 		}
@@ -250,7 +252,7 @@ func (s *OfflineCheckpointStore) consume(ctx context.Context, target authz.Check
 	})
 	if err != nil {
 		clear(plain)
-		return nil, err
+		return nil, "", err
 	}
-	return plain, nil
+	return plain, attempt.correlation, nil
 }

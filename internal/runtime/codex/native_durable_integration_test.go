@@ -14,7 +14,7 @@ import (
 
 	"github.com/asabla/dataground/internal/authn"
 	"github.com/asabla/dataground/internal/authz"
-	"github.com/asabla/dataground/internal/execution"
+
 	"github.com/asabla/dataground/internal/identity"
 	"github.com/asabla/dataground/internal/persistence"
 	dgruntime "github.com/asabla/dataground/internal/runtime"
@@ -170,25 +170,49 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		}
 		return
 	}
-	var native *nativeSessionProcess
-	session, err := vault.Restore(ctx, f.Scope, f.CheckpointID, f.Credential[:], func(ctx context.Context) (execution.RuntimeSession, error) {
-		native, _, _ = launchNativeFixture(t, ctx, binary, root)
-		return native, nil
-	})
+	launcher := &lostLaunchReply{t: t, binary: binary, root: root}
+	session, err := vault.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
 	if mode == "drift" || mode == "replay" {
 		want := codex.ErrCheckpoint
 		if mode == "replay" {
 			want = persistence.ErrCheckpointUnavailable
 		}
-		if !errors.Is(err, want) || session != nil || native != nil {
+		if !errors.Is(err, want) || session != nil || launcher.launches != 0 {
 			t.Fatal("unsafe native launch", err)
 		}
 		return
 	}
-	if err != nil || mode != "restore" {
-		t.Fatal("resume", err)
+	if !errors.Is(err, codex.ErrStartupUnconfirmed) || session != nil || mode != "restore" || launcher.launches != 1 {
+		t.Fatal("ambiguous launch", err)
+	}
+	// Only the fixture launcher retains the unused native process. The
+	// replacement has to find the launch through another database connection.
+	pool.Close()
+	replacement, err := persistence.OpenPool(ctx, url)
+	if err != nil {
+		t.Fatal("open observing pool")
+	}
+	defer replacement.Close()
+	observer, err := persistence.NewOfflineCheckpointStore(persistence.NewRepository(replacement), actor, func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return policy }, f.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := codex.NewWorkspaceVault(observer)
+	if retry, err := fresh.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher); retry != nil || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
+		t.Fatal("retried ambiguous native launch", err)
+	}
+	session, err = fresh.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
+	if err != nil {
+		t.Fatal("attach observed native process", err)
 	}
 	defer session.Close()
+	if replay, err := fresh.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher); replay != nil || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
+		t.Fatal("replayed native attachment", err)
+	}
+	if launcher.launches != 1 || launcher.takes != 1 {
+		t.Fatal("repeated process acquisition")
+	}
+	native := launcher.native
 	native.input.mu.Lock()
 	valid := native.input.resumes == 1 && native.input.threads == 0 && native.input.turns == 0
 	native.input.mu.Unlock()
@@ -201,4 +225,30 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		t.Fatal(err)
 	}
 	observeNativeSessionTurn(t, ctx, next)
+}
+
+type lostLaunchReply struct {
+	t               *testing.T
+	binary, root    string
+	native          *nativeSessionProcess
+	ref             codex.OfflineLaunch
+	launches, takes int
+}
+
+func (l *lostLaunchReply) Launch(ctx context.Context, ref codex.OfflineLaunch) (codex.OfflineTransport, error) {
+	l.launches++
+	if l.launches != 1 || ref.AttemptID == "" || ref.Binding == ([32]byte{}) || !ref.Target.Valid() {
+		l.t.Fatal("invalid launch")
+	}
+	l.native, _, _ = launchNativeFixture(l.t, ctx, l.binary, l.root)
+	l.ref = ref
+	return codex.OfflineTransport{}, context.DeadlineExceeded
+}
+
+func (l *lostLaunchReply) Take(_ context.Context, ref codex.OfflineLaunch) (codex.OfflineTransport, error) {
+	l.takes++
+	if l.takes != 1 || l.ref != ref || l.native == nil {
+		l.t.Fatal("invalid transport observation")
+	}
+	return codex.OfflineTransport{Launch: l.ref, Session: l.native}, nil
 }
