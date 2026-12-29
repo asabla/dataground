@@ -1,12 +1,10 @@
 package persistence
 
 import (
-	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -30,11 +28,17 @@ type OfflineCheckpointStore struct {
 	repo         *Repository
 	auth         *authn.AuditedAuthenticator
 	policy       CurrentCheckpointPolicy
-	aead         cipher.AEAD
+	keys         checkpointKeys
 }
 
 func NewOfflineCheckpointStore(repo *Repository, authenticator authn.Authenticator, policy CurrentCheckpointPolicy, key [32]byte) (*OfflineCheckpointStore, error) {
-	if repo == nil || repo.pool == nil || policy == nil || key == ([32]byte{}) {
+	return NewRotatingCheckpointStore(repo, authenticator, policy, CheckpointKeyring{
+		Active: 1, Keys: map[int64][32]byte{1: key}, Retention: 24 * time.Hour,
+	})
+}
+
+func NewRotatingCheckpointStore(repo *Repository, authenticator authn.Authenticator, policy CurrentCheckpointPolicy, ring CheckpointKeyring) (*OfflineCheckpointStore, error) {
+	if repo == nil || repo.pool == nil || policy == nil {
 		return nil, authz.ErrInvalid
 	}
 	if _, wrapped := authenticator.(*authn.AuditedAuthenticator); wrapped {
@@ -44,15 +48,11 @@ func NewOfflineCheckpointStore(repo *Repository, authenticator authn.Authenticat
 	if err != nil {
 		return nil, err
 	}
-	block, err := aes.NewCipher(key[:])
+	keys, err := ring.freeze()
 	if err != nil {
 		return nil, err
 	}
-	aead, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil {
-		return nil, err
-	}
-	return &OfflineCheckpointStore{repo: repo, auth: audited, policy: policy, aead: aead}, nil
+	return &OfflineCheckpointStore{repo: repo, auth: audited, policy: policy, keys: keys}, nil
 }
 
 // WithNativeHistory opts a separate store into the v3 authority and envelope.
@@ -108,10 +108,15 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 	}
 	defer tx.Rollback(ctx)
 	t := a.target
-	// Serialize attachment and replacement before taking a fresh snapshot
-	// of the current attempt and re-evaluating the effect policy.
-	if phase == authz.CheckpointEffect && (a.action == authz.RestoreHistoryCheckpoint || a.action == authz.ReplaceOfflineOwner) {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM offline_checkpoints WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 FOR UPDATE`, t.IsolationDomainID, t.SessionID, t.CheckpointID); err != nil {
+	// Recheck policy after waiting for any concurrent change of generation,
+	// owner, attachment or expiry. Saves serialize first use within a domain.
+	if phase == authz.CheckpointEffect {
+		if isCheckpointSave(a.action) {
+			_, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('offline-checkpoint:' || $1,0))`, t.IsolationDomainID)
+		} else {
+			_, err = tx.Exec(ctx, `SELECT 1 FROM offline_checkpoints WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 FOR UPDATE`, t.IsolationDomainID, t.SessionID, t.CheckpointID)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -141,6 +146,19 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 		result = authz.ErrDenied
 	default:
 		result = authz.ErrUnavailable
+	}
+	// Do not release an in-flight read whose lifetime elapsed while the
+	// envelope was being checked or the receipt was being written.
+	if result == nil && phase == authz.CheckpointEffect && a.action != authz.PurgeExpiredCheckpoint {
+		var live bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM offline_checkpoints
+            WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 AND envelope IS NOT NULL
+            AND (expires_at IS NULL OR expires_at>clock_timestamp()))`, t.IsolationDomainID, t.SessionID, t.CheckpointID).Scan(&live); err != nil {
+			return err
+		}
+		if !live {
+			return ErrCheckpointUnavailable
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
@@ -199,44 +217,9 @@ func (s *OfflineCheckpointStore) save(ctx context.Context, target authz.Checkpoi
 	if err != nil {
 		return err
 	}
-	sealed := s.aead.Seal(nil, nil, plain, aad)
 	return s.authorize(ctx, attempt, authz.CheckpointEffect, func(tx pgx.Tx) error {
-		result, err := tx.Exec(ctx, `INSERT INTO offline_checkpoints
-		(isolation_domain_id,session_id,checkpoint_id,correlation_id,envelope,contract)
-		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
-			target.IsolationDomainID, target.SessionID, target.CheckpointID, attempt.correlation, sealed, action.Contract())
-		if err != nil || result.RowsAffected() == 1 {
-			return err
-		}
-		previous, err := s.open(ctx, tx, attempt, aad)
-		if err != nil {
-			return err
-		}
-		defer clear(previous)
-		if !bytes.Equal(previous, plain) {
-			return ErrCheckpointUnavailable
-		}
-		return nil
+		return s.writeCheckpoint(ctx, tx, attempt, aad, plain)
 	})
-}
-
-func (s *OfflineCheckpointStore) open(ctx context.Context, tx pgx.Tx, attempt checkpointAttempt, aad []byte) ([]byte, error) {
-	target := attempt.target
-	var envelope []byte
-	err := tx.QueryRow(ctx, `SELECT envelope FROM offline_checkpoints
-		WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 AND contract=$4`,
-		target.IsolationDomainID, target.SessionID, target.CheckpointID, attempt.action.Contract()).Scan(&envelope)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrCheckpointUnavailable
-	}
-	if err != nil {
-		return nil, err
-	}
-	plain, err := s.aead.Open(nil, nil, envelope, aad)
-	if err != nil {
-		return nil, ErrCheckpointUnavailable
-	}
-	return plain, nil
 }
 
 // Consume releases the private buffer only to the transaction that committed
