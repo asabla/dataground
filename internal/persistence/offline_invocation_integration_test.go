@@ -198,6 +198,7 @@ func TestOfflineInvocationFencesWorkerAtRelease(t *testing.T) {
 	if err := persistence.MigrateDownTo(ctx, db, 100); err == nil || !strings.Contains(err.Error(), "cannot discard offline invocation recovery history") {
 		t.Fatal("downgrade discarded worker history", err)
 	}
+	f.exerciseFollowup(t, db, newer, id)
 }
 
 func invocationCheckpointFixture(t *testing.T, inv *runtimeQuestionFixture) *checkpointFixture {

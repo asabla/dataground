@@ -120,9 +120,9 @@ func (w *checkpointWorker) lockReservation(ctx context.Context, tx pgx.Tx, desti
 	return verifyInvocationRuntimeEffect(ctx, tx, w.effect)
 }
 
-func (w *checkpointWorker) record(ctx context.Context, tx pgx.Tx, a checkpointAttempt, destination bool, grantExpiry time.Time) error {
+func (w *checkpointWorker) record(ctx context.Context, tx pgx.Tx, a checkpointAttempt, destination bool, grantExpiry time.Time) (time.Time, error) {
 	if err := w.lockReservation(ctx, tx, destination); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	c := w.claim
 	t := a.target
@@ -133,20 +133,24 @@ func (w *checkpointWorker) record(ctx context.Context, tx pgx.Tx, a checkpointAt
         FROM offline_checkpoints WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3
         ON CONFLICT DO NOTHING`, t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, c.ID, w.effect.EffectID, c.FencingToken)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	if result.RowsAffected() != 1 {
-		return ErrCheckpointUnavailable
+		return time.Time{}, ErrCheckpointUnavailable
 	}
-	// Use database time after acquiring all locks, including the unique save.
-	var live bool
+	// Translate the shortest database lifetime to a conservative local
+	// deadline. Include query and commit latency in the worker's budget.
+	start := time.Now()
+	var remaining float64
 	if err := tx.QueryRow(ctx, `
-        SELECT lease_expires_at>clock_timestamp() AND deadline_at>clock_timestamp() AND $3::timestamptz>clock_timestamp()
-        FROM invocation_execution_operations WHERE isolation_domain_id=$1 AND id=$2`, c.IsolationDomainID, c.ID, grantExpiry).Scan(&live); err != nil {
-		return err
+        SELECT extract(epoch FROM (least(op.lease_expires_at,op.deadline_at,c.expires_at,$3::timestamptz)-clock_timestamp()))::float8
+        FROM invocation_execution_operations op JOIN offline_checkpoints c USING (isolation_domain_id)
+        WHERE op.isolation_domain_id=$1 AND op.id=$2 AND c.session_id=$4 AND c.checkpoint_id=$5`,
+		c.IsolationDomainID, c.ID, grantExpiry, t.SessionID, t.CheckpointID).Scan(&remaining); err != nil {
+		return time.Time{}, err
 	}
-	if !live {
-		return ErrLeaseLost
+	if remaining <= 0 {
+		return time.Time{}, ErrLeaseLost
 	}
-	return nil
+	return start.Add(time.Duration(remaining * float64(time.Second))), nil
 }

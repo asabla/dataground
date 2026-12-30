@@ -1,0 +1,133 @@
+package persistence
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/asabla/dataground/internal/authz"
+	dgruntime "github.com/asabla/dataground/internal/runtime"
+)
+
+// The resolver selects a separately reviewed turn by platform identity.
+// It never receives the submitted prompt or its digest.
+type CurrentFollowupPolicy func(context.Context, authz.CheckpointTarget, string) *authz.FollowupPolicy
+
+func (s OfflineCheckpointStore) WithFollowupPolicy(resolve CurrentFollowupPolicy) (*OfflineCheckpointStore, error) {
+	if !s.destination() || resolve == nil {
+		return nil, authz.ErrInvalid
+	}
+	s.followup = resolve
+	return &s, nil
+}
+
+func (s *OfflineCheckpointStore) InvocationRecoveryBound() bool { return s != nil && s.worker != nil }
+
+// ReserveFollowup authorizes exactly one new input on the attached launch.
+// A lost commit reply leaves the unique reservation in place.
+func (s *OfflineCheckpointStore) ReserveFollowup(ctx context.Context, t authz.FollowupTarget, launch string, credential []byte, verify func(context.Context) ([32]byte, error)) (dgruntime.FollowupPermit, error) {
+	var zero dgruntime.FollowupPermit
+	if !s.InvocationRecoveryBound() || !s.destination() || s.followup == nil || !t.Valid() || launch == "" || verify == nil {
+		return zero, authz.ErrInvalid
+	}
+	restore, err := s.enter(ctx, t.CheckpointTarget, credential, s.restoreAction())
+	if err != nil {
+		return zero, err
+	}
+	recovery, err := s.enterRecovery(ctx, restore, credential)
+	if err != nil {
+		return zero, err
+	}
+	if err := s.decideFollowup(ctx, s.repo.pool, restore, t, authz.CheckpointEntry); err != nil {
+		return zero, err
+	}
+	binding, err := verify(ctx)
+	if err != nil {
+		return zero, err
+	}
+	deadline, err := s.authorizeBounded(ctx, restore, authz.CheckpointEffect, func(tx pgx.Tx) error {
+		if err := s.decide(ctx, tx, recovery, authz.CheckpointEffect); err != nil {
+			return err
+		}
+		if err := s.decideFollowup(ctx, tx, restore, t, authz.CheckpointEffect); err != nil {
+			return err
+		}
+		return s.reserveAttachedTurn(ctx, tx, restore, t.TurnID, launch, binding)
+	})
+	if err != nil {
+		return zero, err
+	}
+	repo, id := s.repo, restore.correlation
+	return dgruntime.FollowupPermit{Deadline: deadline, Record: func(ctx context.Context, status string) error {
+		return repo.recordFollowup(ctx, t.CheckpointTarget, id, status)
+	}}, nil
+}
+
+type followupAuditWriter interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func (s *OfflineCheckpointStore) decideFollowup(ctx context.Context, q followupAuditWriter, a checkpointAttempt, t authz.FollowupTarget, phase authz.CheckpointPhase) error {
+	policy := s.followup(ctx, a.target, t.TurnID)
+	outcome, descriptor := policy.Decide(ctx, a.actor, t, phase, a.route, a.localHost)
+	_, err := q.Exec(ctx, `INSERT INTO offline_followup_decisions
+        (isolation_domain_id,session_id,checkpoint_id,correlation_id,phase,turn_id,prompt_digest,contract,policy_set_id,policy_digest,outcome)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),$11)`,
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, t.TurnID, t.PromptDigest[:], authz.FollowupContract, descriptor.PolicySetID, descriptor.Digest, outcome)
+	if err != nil {
+		return err
+	}
+	return checkpointDecisionError(outcome)
+}
+
+func (s *OfflineCheckpointStore) reserveAttachedTurn(ctx context.Context, tx pgx.Tx, a checkpointAttempt, turnID, launch string, binding [32]byte) error {
+	t, w := a.target, s.worker
+	// The attaching lease may differ from the one which launched the process.
+	// Only the lease that actually took the unused transport may send input.
+	result, err := tx.Exec(ctx, `INSERT INTO offline_followup_reservations
+        (isolation_domain_id,session_id,checkpoint_id,correlation_id,turn_id)
+        SELECT a.isolation_domain_id,a.session_id,a.checkpoint_id,$4,$5
+        FROM offline_checkpoint_attachments a
+        JOIN offline_invocation_recovery w USING(isolation_domain_id,session_id,checkpoint_id,correlation_id)
+        JOIN offline_checkpoint_decisions d ON (d.isolation_domain_id,d.session_id,d.checkpoint_id,d.correlation_id,d.phase)
+          =(a.isolation_domain_id,a.session_id,a.checkpoint_id,a.correlation_id,a.phase)
+        JOIN offline_owner_replacements r ON (r.isolation_domain_id,r.session_id,r.checkpoint_id)=(a.isolation_domain_id,a.session_id,a.checkpoint_id)
+        JOIN offline_checkpoint_consumptions c ON (c.isolation_domain_id,c.session_id,c.checkpoint_id)=(a.isolation_domain_id,a.session_id,a.checkpoint_id)
+        WHERE a.isolation_domain_id=$1 AND a.session_id=$2 AND a.checkpoint_id=$3
+          AND r.correlation_id=$6 AND c.host_binding=$7 AND c.host_witness=$8
+          AND w.operation_id=$9 AND w.effect_id=$10 AND w.fencing_token=$11
+          AND d.actor_id=$12 AND d.actor_kind=$13 AND d.outcome='allowed'
+          AND d.source_host=$14 AND d.destination_host=$15 AND d.local_host=$15
+        ON CONFLICT DO NOTHING`, t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, turnID, launch, binding[:], a.route.WitnessKey[:],
+		w.claim.ID, w.effect.EffectID, w.claim.FencingToken, a.actor.ID(), a.actor.Kind(), a.route.Source, a.route.Destination)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		return ErrCheckpointUnavailable
+	}
+	return nil
+}
+
+// Historical observation only. Lease loss must never turn a confirmed native
+// interruption into permission to reissue input or complete the invocation.
+func (r *Repository) recordFollowup(ctx context.Context, t authz.CheckpointTarget, id, status string) error {
+	if ctx == nil || (status != "completed" && status != "interrupted" && status != "failed") {
+		return authz.ErrInvalid
+	}
+	result, err := r.pool.Exec(ctx, `INSERT INTO offline_followup_outcomes
+        (isolation_domain_id,session_id,checkpoint_id,correlation_id,status)
+        VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, t.IsolationDomainID, t.SessionID, t.CheckpointID, id, status)
+	if err != nil || result.RowsAffected() == 1 {
+		return err
+	}
+	var recorded string
+	err = r.pool.QueryRow(ctx, `SELECT status FROM offline_followup_outcomes WHERE isolation_domain_id=$1
+        AND session_id=$2 AND checkpoint_id=$3 AND correlation_id=$4`, t.IsolationDomainID, t.SessionID, t.CheckpointID, id).Scan(&recorded)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && recorded != status) {
+		return ErrCheckpointUnavailable
+	}
+	return err
+}

@@ -221,6 +221,14 @@ The supervisor checks the original actor, the current audited Cedar `run` decisi
 
 The [fresh-host fixture](../../internal/runtime/codex/native_invocation_test.go) supplies a published revision and deterministic admission. It simulates lease expiry after container removal and checks the pinned binary for readiness. The next explicit fixture turn and rotated save are separate from the invocation. Recovery leaves the original turn reserved and its outcome ambiguous. It cannot infer completion, replay the invocation or grant a subsequent turn. The ordinary worker retains its existing handling of ambiguous attempts. No default, public or live governed resume path is enabled.
 
+### Authorizing a synthetic follow-up
+
+Schema 102 adds one optional follow-up reservation per recovered attachment. Construct a `NewFollowupTarget` from the exact checkpoint, a fresh platform turn ID and independently reviewed prompt bytes. Install a separate `NewFollowupPolicy` for `continueRecoveredSession` using `WithFollowupPolicy` on the destination. The resolver receives the checkpoint and turn IDs. It must load the reviewed policy independently of the submitted prompt. Cedar sees the platform turn ID, prompt digest and existing host context. The journal stores the digest and decisions, never the follow-up text.
+
+`ReserveFollowup` checks entry and effect authority, including current restore and recovery grants, runtime policy, readiness and fixture inference permission. The operation must still be running with the original reserved attempt. The caller needs the same lease and actor that attached to the recovered launch, the same route, and a verified workspace binding. The permit expires at the earliest lease, operation, grant or checkpoint deadline. Losing the commit reply leaves the turn unavailable for retry.
+
+The append-only `offline_followup_outcomes` table accepts a confirmed completion, interruption or failure. An exact repeated observation is safe. A conflicting observation fails. A reservation without a terminal receipt is ambiguous and cannot be reissued. Neither reservation nor observation changes the original invocation outcome.
+
 ### Lost native resume acknowledgement
 
 The [offline pipe adapter](../../internal/runtime/codex/offline_resume.go) can reconcile a lost `thread/resume` delivery when the process owner received a valid native response. The owner checks the pinned model, fixture provider, workspace, locked approvals, read-only sandbox, disabled network and idle thread. It sends a digest bound to the launch, request ID, native thread and ordered history over the separate private confirmation pipe. Only the trusted owner may write that pipe. The digest conveys no authority on its own.

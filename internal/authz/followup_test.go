@@ -1,0 +1,58 @@
+package authz
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/asabla/dataground/internal/authn"
+	"github.com/asabla/dataground/internal/identity"
+)
+
+func TestFollowupRequiresExactReviewedInputAndDestination(t *testing.T) {
+	t.Parallel()
+	c := CheckpointTarget{IsolationDomainID: identity.New("iso"), SessionID: identity.New("ses"), CheckpointID: identity.New("cpt")}
+	id := identity.New("trn")
+	for _, prompt := range []string{"", " \n", "a\x00b", "\xff", strings.Repeat("x", 256<<10+1)} {
+		if _, err := NewFollowupTarget(c, id, prompt); !errors.Is(err, ErrInvalid) {
+			t.Fatal("accepted invalid synthetic input")
+		}
+	}
+	target, err := NewFollowupTarget(c, id, "reviewed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := authn.NewPrincipal(authn.PrincipalInput{ID: "synthetic_owner", Kind: authn.PrincipalHuman, Issuer: "test", Subject: "owner", Audience: authn.APIAudience, IsolationDomains: []string{c.IsolationDomainID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := HostRoute{Source: identity.New("hst"), Destination: identity.New("hst"), WitnessKey: [32]byte{1}}
+	policy, err := NewFollowupPolicy(target, "fixture", []byte("permit(principal,action,resource);"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(ctx context.Context, input FollowupTarget, host string, want Outcome) {
+		t.Helper()
+		got, _ := policy.Decide(ctx, actor, input, CheckpointEffect, route, host)
+		if got != want {
+			t.Fatalf("decision %s, want %s", got, want)
+		}
+	}
+	check(t.Context(), target, route.Destination, OutcomeAllowed)
+	check(t.Context(), target, route.Source, OutcomeDenied)
+	other := target
+	other.TurnID = identity.New("trn")
+	check(t.Context(), other, route.Destination, OutcomeUnavailable)
+	other = target
+	other.CheckpointID = identity.New("cpt")
+	check(t.Context(), other, route.Destination, OutcomeUnavailable)
+	other, err = NewFollowupTarget(c, id, "reviewed ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t.Context(), other, route.Destination, OutcomeUnavailable)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	check(cancelled, target, route.Destination, OutcomeUnavailable)
+}
