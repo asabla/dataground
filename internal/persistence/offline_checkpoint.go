@@ -107,6 +107,7 @@ func (s *OfflineCheckpointStore) restoreAction() authz.CheckpointAction {
 }
 
 type checkpointAttempt struct {
+	renewalOf   string
 	invocation  *checkpointInvocation
 	route       authz.HostRoute
 	localHost   string

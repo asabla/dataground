@@ -14,7 +14,7 @@ import (
 	dgruntime "github.com/asabla/dataground/internal/runtime"
 )
 
-func (f *checkpointFixture) exerciseFollowup(t *testing.T, db *sql.DB, store *persistence.OfflineCheckpointStore, launch string) {
+func (f *checkpointFixture) exerciseFollowup(t *testing.T, db *sql.DB, store *persistence.OfflineCheckpointStore, launch string, inv *runtimeQuestionFixture, revoke, grant persistence.ProviderCredentialGrantChange, expireDuringRenewal bool) {
 	t.Helper()
 	ctx := t.Context()
 	token := []byte("owner")
@@ -59,10 +59,18 @@ func (f *checkpointFixture) exerciseFollowup(t *testing.T, db *sql.DB, store *pe
 		permit dgruntime.FollowupPermit
 		err    error
 	}
+	var onVerify func()
+	workspace := [32]byte{1}
+	verify := func(context.Context) ([32]byte, error) {
+		if onVerify != nil {
+			onVerify()
+		}
+		return workspace, nil
+	}
 	attempts := make(chan result, 2)
 	for range 2 {
 		go func() {
-			p, err := worker.ReserveFollowup(ctx, target, launch, token, verifyCheckpoint)
+			p, err := worker.ReserveFollowup(ctx, target, launch, token, verify)
 			attempts <- result{p, err}
 		}()
 	}
@@ -76,11 +84,81 @@ func (f *checkpointFixture) exerciseFollowup(t *testing.T, db *sql.DB, store *pe
 	// Loss of an acknowledgement must not cause another start even when the
 	// outcome is unknown. A terminal receipt can itself be safely retried.
 	reject(worker, target, launch, verifyCheckpoint, persistence.ErrCheckpointUnavailable)
+	p := first.permit
+	if p.Renew == nil || p.Check == nil {
+		t.Fatal("missing supervision")
+	}
+	noRenew := func(want error) {
+		t.Helper()
+		if deadline, err := p.Renew(ctx); !errors.Is(err, want) || !deadline.IsZero() {
+			t.Fatal("unexpected renewal", deadline, err)
+		}
+	}
+	if err := persistence.MigrateDownTo(ctx, db, 101); err == nil || !strings.Contains(err.Error(), "cannot discard offline followup history") {
+		t.Fatal("downgrade discarded turn reservation", err)
+	}
+	var short time.Time
+	if err := db.QueryRowContext(ctx, `UPDATE invocation_execution_operations SET lease_expires_at=clock_timestamp()+interval '8 seconds'
+  WHERE isolation_domain_id=$1 AND id=$2 RETURNING lease_expires_at`, target.IsolationDomainID, inv.claim.ID).Scan(&short); err != nil {
+		t.Fatal(err)
+	}
+	workspace[0] = 2
+	noRenew(persistence.ErrCheckpointUnavailable)
+	workspace[0] = 1
+	onVerify = func() { current = nil }
+	noRenew(authz.ErrUnavailable)
+	onVerify = nil
+	current = permit
+	revoke.Generation, revoke.CorrelationID = 4, identity.New("cor")
+	if err := inv.repository.ChangeProviderCredentialGrant(ctx, revoke); err != nil {
+		t.Fatal(err)
+	}
+	noRenew(persistence.ErrProviderCredentialUnauthorized)
+	grant.Generation, grant.CorrelationID = 5, identity.New("cor")
+	grant.ExpiresAt = time.Now().UTC().Truncate(time.Microsecond).Add(20 * time.Second)
+	if err := inv.repository.ChangeProviderCredentialGrant(ctx, grant); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var expiry time.Time
+	if err := db.QueryRowContext(ctx, `SELECT lease_expires_at FROM invocation_execution_operations WHERE isolation_domain_id=$1 AND id=$2`, target.IsolationDomainID, inv.claim.ID).Scan(&expiry); err != nil || !expiry.Equal(short) {
+		t.Fatal("denial or final check moved lease", expiry, err)
+	}
+	renewed, err := p.Renew(ctx)
+	if err != nil || !renewed.After(short) || renewed.After(grant.ExpiresAt.Add(time.Millisecond)) {
+		t.Fatal("wrong renewed deadline", renewed, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT n.lease_expires_at FROM offline_followup_renewals n
+  JOIN offline_followup_reservations r ON (r.isolation_domain_id,r.session_id,r.checkpoint_id,r.correlation_id)
+   =(n.isolation_domain_id,n.session_id,n.checkpoint_id,n.reservation_id)
+  WHERE r.turn_id=$1`, target.TurnID).Scan(&expiry); err != nil || !expiry.Equal(grant.ExpiresAt) {
+		t.Fatal("missing grant-bounded renewal", expiry, err)
+	}
+	if _, err := db.ExecContext(ctx, "DELETE FROM offline_followup_renewals"); err == nil {
+		t.Fatal("mutable renewals")
+	}
+	afterReceipt := persistence.ErrCheckpointUnavailable
+	if expireDuringRenewal {
+		// Expire the claim after entry. Even this permit can no longer renew.
+		onVerify = func() {
+			if _, err := db.ExecContext(ctx, `UPDATE invocation_execution_operations SET lease_expires_at=clock_timestamp()-interval '1 second'
+    WHERE isolation_domain_id=$1 AND id=$2`, target.IsolationDomainID, inv.claim.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		noRenew(persistence.ErrLeaseLost)
+		onVerify = nil
+		afterReceipt = persistence.ErrLeaseLost
+	}
+	// Historical observation must still work when the lease is lost.
 	for range 2 {
 		if err := first.permit.Record(ctx, "interrupted"); err != nil {
 			t.Fatal(err)
 		}
 	}
+	noRenew(afterReceipt)
 	if err := first.permit.Record(ctx, "completed"); !errors.Is(err, persistence.ErrCheckpointUnavailable) {
 		t.Fatal("rewrote interruption", err)
 	}
@@ -92,7 +170,7 @@ func (f *checkpointFixture) exerciseFollowup(t *testing.T, db *sql.DB, store *pe
 	if _, err := db.ExecContext(ctx, "DELETE FROM offline_followup_outcomes"); err == nil {
 		t.Fatal("deleted interruption")
 	}
-	if err := persistence.MigrateDownTo(ctx, db, 101); err == nil || !strings.Contains(err.Error(), "cannot discard offline followup history") {
+	if err := persistence.MigrateDownTo(ctx, db, 102); err == nil || !strings.Contains(err.Error(), "cannot discard offline followup renewal history") {
 		t.Fatal("downgrade discarded turn receipt", err)
 	}
 }

@@ -18,6 +18,12 @@ import (
 )
 
 func TestOfflineInvocationFencesWorkerAtRelease(t *testing.T) {
+	t.Run("terminal receipt", func(t *testing.T) { exerciseInvocationRecovery(t, false) })
+	t.Run("expired lease", func(t *testing.T) { exerciseInvocationRecovery(t, true) })
+}
+
+func exerciseInvocationRecovery(t *testing.T, expireDuringRenewal bool) {
+	t.Helper()
 	ctx := t.Context()
 	inv := newRuntimeQuestionFixtureWithProfile(t, ctx, true, nil, reconcile.CodexAppServerRuntimeProfileV1)
 	domain := inv.claim.IsolationDomainID
@@ -198,7 +204,7 @@ func TestOfflineInvocationFencesWorkerAtRelease(t *testing.T) {
 	if err := persistence.MigrateDownTo(ctx, db, 100); err == nil || !strings.Contains(err.Error(), "cannot discard offline invocation recovery history") {
 		t.Fatal("downgrade discarded worker history", err)
 	}
-	f.exerciseFollowup(t, db, newer, id)
+	f.exerciseFollowup(t, db, newer, id, inv, revoked, grant, expireDuringRenewal)
 }
 
 func invocationCheckpointFixture(t *testing.T, inv *runtimeQuestionFixture) *checkpointFixture {
