@@ -22,7 +22,11 @@ func TestOfflineInvocationFencesWorkerAtRelease(t *testing.T) {
 	t.Run("expired lease", func(t *testing.T) { exerciseInvocationRecovery(t, "expire") })
 }
 
-func TestOfflineFollowupTransfer(t *testing.T) { exerciseInvocationRecovery(t, "transfer") }
+func TestOfflineFollowupTransfer(t *testing.T) {
+	for _, scenario := range []string{"transfer", "recorded", "worker-only"} {
+		t.Run(scenario, func(t *testing.T) { exerciseInvocationRecovery(t, scenario) })
+	}
+}
 
 func exerciseInvocationRecovery(t *testing.T, scenario string) {
 	t.Helper()
@@ -206,8 +210,13 @@ func exerciseInvocationRecovery(t *testing.T, scenario string) {
 	if err := persistence.MigrateDownTo(ctx, db, 100); err == nil || !strings.Contains(err.Error(), "cannot discard offline invocation recovery history") {
 		t.Fatal("downgrade discarded worker history", err)
 	}
-	if scenario == "transfer" {
-		f.exerciseTransfer(t, db, inv, route, id, newer, func() *persistence.OfflineCheckpointStore { return bind(route.Destination, replace(), inv.effect) })
+	replacement := func() *persistence.OfflineCheckpointStore { return bind(route.Destination, replace(), inv.effect) }
+	switch scenario {
+	case "recorded", "worker-only":
+		f.exerciseRecordedTransfer(t, db, inv, route, id, newer, replacement, scenario == "worker-only")
+		return
+	case "transfer":
+		f.exerciseTransfer(t, db, inv, route, id, newer, replacement)
 		return
 	}
 	f.exerciseFollowup(t, db, newer, id, inv, revoked, grant, scenario == "expire")

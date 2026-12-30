@@ -17,22 +17,7 @@ func (f *checkpointFixture) exerciseTransfer(t *testing.T, db *sql.DB, inv *runt
 	t.Helper()
 	ctx := t.Context()
 	token := []byte("owner")
-	target, err := authz.NewFollowupTarget(f.target, identity.New("trn"), "synthetic transfer")
-	if err != nil {
-		t.Fatal(err)
-	}
-	start, err := authz.NewFollowupPolicy(target, "input", []byte(`permit(principal,action,resource);`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	original, err = original.WithFollowupPolicy(func(context.Context, authz.CheckpointTarget, string) *authz.FollowupPolicy { return start })
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := original.ReserveFollowup(ctx, target, launch, token, verifyCheckpoint)
-	if err != nil {
-		t.Fatal(err)
-	}
+	target, p, start := f.reserveTransfer(t, launch, original)
 	policy, err := authz.NewFollowupReconciliationPolicy(target, "replacement", []byte(`permit(principal,action==DataGround::Action::"reconcileRecoveredTurn",resource);`))
 	if err != nil {
 		t.Fatal(err)
@@ -131,5 +116,97 @@ func (f *checkpointFixture) exerciseTransfer(t *testing.T, db *sql.DB, inv *runt
 	}
 	if err := persistence.MigrateDownTo(ctx, db, 103); err == nil || !strings.Contains(err.Error(), "cannot discard offline followup transfer history") {
 		t.Fatal("downgrade discarded transfers", err)
+	}
+}
+
+func (f *checkpointFixture) reserveTransfer(t *testing.T, launch string, original *persistence.OfflineCheckpointStore) (authz.FollowupTarget, dgruntime.FollowupPermit, *authz.FollowupPolicy) {
+	t.Helper()
+	ctx := t.Context()
+	token := []byte("owner")
+	target, err := authz.NewFollowupTarget(f.target, identity.New("trn"), "synthetic transfer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := authz.NewFollowupPolicy(target, "input", []byte(`permit(principal,action,resource);`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err = original.WithFollowupPolicy(func(context.Context, authz.CheckpointTarget, string) *authz.FollowupPolicy { return start })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := original.ReserveFollowup(ctx, target, launch, token, verifyCheckpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return target, p, start
+}
+
+func (f *checkpointFixture) exerciseRecordedTransfer(t *testing.T, db *sql.DB, inv *runtimeQuestionFixture, route authz.HostRoute, launch string, original *persistence.OfflineCheckpointStore, replace func() *persistence.OfflineCheckpointStore, workerOnly bool) {
+	t.Helper()
+	ctx := t.Context()
+	target, permit, _ := f.reserveTransfer(t, launch, original)
+	if workerOnly {
+		if err := permit.Record(ctx, "interrupted"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy, err := authz.NewRecordedFollowupPolicy(target, "recorded", []byte(`permit(principal,action==DataGround::Action::"reconcileRecordedTurn",resource);`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := authz.NewFollowupReconciliationPolicy(target, "ordinary", []byte(`permit(principal,action,resource);`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := ordinary
+	bind := func(store *persistence.OfflineCheckpointStore) *persistence.OfflineCheckpointStore {
+		t.Helper()
+		s, err := store.WithFollowupReconciliationPolicy(func(context.Context, authz.CheckpointTarget, string) *authz.FollowupPolicy { return current })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	check := func(s *persistence.OfflineCheckpointStore, binding byte, want string, failure error) {
+		t.Helper()
+		result, err := s.ReconcileRecordedFollowup(ctx, target, []byte("owner"), [32]byte{binding})
+		if !errors.Is(err, failure) || result != want {
+			t.Fatal("unexpected recorded result", result, err)
+		}
+	}
+	check(bind(original), 1, "", authz.ErrUnavailable)
+	current = policy
+	check(bind(original), 1, "", persistence.ErrCheckpointUnavailable)
+	next := bind(replace())
+	check(next, 0, "", authz.ErrInvalid)
+	check(next, 2, "", persistence.ErrCheckpointUnavailable)
+	current, err = authz.NewRecordedFollowupPolicy(target, "entry", []byte(`permit(principal,action,resource) when {context.phase=="entry"};`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(next, 1, "", authz.ErrDenied)
+	current = policy
+	check(next, 1, "pending", nil)
+	if !workerOnly {
+		if err := permit.Record(ctx, "completed"); !errors.Is(err, persistence.ErrCheckpointUnavailable) {
+			t.Fatal("stale worker wrote an outcome", err)
+		}
+	}
+	evidence := dgruntime.FollowupObservation{LaunchID: launch, Binding: [32]byte{1}, EvidenceDigest: [32]byte{2}, Status: "interrupted"}
+	if err := inv.repository.RecordFollowupObservation(ctx, target, route, evidence); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		check(next, 1, "interrupted", nil)
+	}
+	current = ordinary
+	check(next, 1, "", authz.ErrUnavailable)
+	current = policy
+	newer := bind(replace())
+	check(next, 1, "", persistence.ErrLeaseLost)
+	check(newer, 1, "interrupted", nil)
+	if err := persistence.MigrateDownTo(ctx, db, 104); err == nil || !strings.Contains(err.Error(), "cannot discard recorded followup decisions") {
+		t.Fatal("downgrade discarded decisions", err)
 	}
 }

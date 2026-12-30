@@ -255,7 +255,15 @@ The `lost-followup-worker` container case exits the synthetic supervisor after a
 
 The [combined loss cases](../../internal/runtime/codex/native_capture_loss_test.go) kill the entire destination container while the owner holds the verified terminal notification. The `before-commit` case stops before invoking the writer. Two reconciliation attempts return `pending`. The `after-commit` case stops after PostgreSQL commits but before the writer acknowledges the relay. Both attempts return `completed` through one transfer and one outcome. Neither case forwards the notification to the original worker.
 
-These cases retain PostgreSQL and the private workspace on the same simulated destination. The replacement removes the disposable native home before reconciling and verifies the workspace again. Loss of that workspace or database is outside this qualification.
+These cases retain PostgreSQL and the private workspace on the same simulated destination. The replacement removes the disposable native home before reconciling and verifies the workspace again. They use the workspace-verified reconciliation grant.
+
+### Reconciliation after synthetic workspace loss
+
+Schema 105 adds a separate decision contract for `reconcileRecordedTurn`. Install `NewRecordedFollowupPolicy` through `WithFollowupReconciliationPolicy` for the reviewed turn. Call `ReconcileRecordedFollowup` explicitly with the original scope. A failed workspace check never selects this path. Existing grants, including wildcard reconciliation grants, cannot authorize it.
+
+The replacement still needs the same simulated destination, a higher lease for the same operation and effect, the original actor, live checkpoint, pinned route and fresh authorization at entry and effect. The historical scope digest must match the consumed checkpoint. This identifies the original workspace and runtime without reading or recreating files. It says nothing about current file contents.
+
+Only a committed owner observation for that reservation and launch can establish a terminal result. Even an earlier worker receipt stays `pending` here until an independent observation confirms its status. The replacement can repeat the check without starting Codex, restoring a workspace or completing the original invocation. PostgreSQL and the trusted scope and policy inputs must survive.
 
 ### Lost native resume acknowledgement
 

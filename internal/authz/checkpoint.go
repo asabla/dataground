@@ -26,6 +26,7 @@ const CheckpointPurgeContract = "dataground.offline-checkpoint-purge/v1"
 type CheckpointAction string
 
 const (
+	reconcileRecordedTurn      CheckpointAction = "reconcileRecordedTurn"
 	reconcileRecoveredTurn     CheckpointAction = "reconcileRecoveredTurn"
 	continueRecoveredSession   CheckpointAction = "continueRecoveredSession"
 	SaveHostedCheckpoint       CheckpointAction = "saveHostedCheckpoint"
@@ -43,6 +44,8 @@ const (
 
 func (a CheckpointAction) Contract() string {
 	switch a {
+	case reconcileRecordedTurn:
+		return RecordedFollowupContract
 	case reconcileRecoveredTurn:
 		return FollowupReconciliationContract
 	case continueRecoveredSession:
@@ -63,6 +66,19 @@ func (a CheckpointAction) Contract() string {
 		return WorkspaceCheckpointContract
 	}
 	return ""
+}
+
+func (a CheckpointAction) allowsHost(route HostRoute, host string) bool {
+	switch a {
+	case SaveHostedCheckpoint:
+		return host == route.Source
+	case RestoreHostedCheckpoint:
+		return host == route.Source || host == route.Destination
+	case RecoverHostedCheckpoint, continueRecoveredSession, reconcileRecoveredTurn, reconcileRecordedTurn:
+		return host == route.Destination
+	default:
+		return false
+	}
 }
 
 var checkpointIDPattern = regexp.MustCompile(`^cpt_[0-9a-z]{20,32}$`)
@@ -160,9 +176,9 @@ func (p *CheckpointPolicy) decide(ctx context.Context, actor authn.Principal, ta
 	fields["isolationDomainID"] = cedar.String(target.IsolationDomainID)
 	fields["sessionID"] = cedar.String(target.SessionID)
 	fields["phase"] = cedar.String(phase)
-	if p.contract == HostedCheckpointContract || p.contract == HostRecoveryContract || p.contract == FollowupContract || p.contract == FollowupReconciliationContract {
-		if !route.Valid() || (host != route.Source && host != route.Destination) ||
-			((action == RecoverHostedCheckpoint || action == continueRecoveredSession || action == reconcileRecoveredTurn) && host != route.Destination) || (action == SaveHostedCheckpoint && host != route.Source) {
+	switch p.contract {
+	case HostedCheckpointContract, HostRecoveryContract, FollowupContract, FollowupReconciliationContract, RecordedFollowupContract:
+		if !route.Valid() || !action.allowsHost(route, host) {
 			return OutcomeDenied, p.descriptor
 		}
 		fields["hostID"] = cedar.String(host)

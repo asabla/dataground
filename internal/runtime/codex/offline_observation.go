@@ -44,6 +44,20 @@ func (v *OfflineVault) ReconcileFollowup(ctx context.Context, scope OfflineScope
 	return v.followup.ReconcileFollowup(ctx, target, credential, scope.binding)
 }
 
+// ReconcileRecordedFollowup requires a separate grant. The original scope
+// identifies the consumed checkpoint even when the entire scratch tree is
+// gone. Never fall back to this method after workspace verification fails.
+func (v *OfflineVault) ReconcileRecordedFollowup(ctx context.Context, scope OfflineScope, target authz.FollowupTarget, credential []byte) (string, error) {
+	if ctx == nil || v == nil || v.followup == nil || !target.Valid() || scope.target(target.CheckpointID) != target.CheckpointTarget {
+		return "", ErrCheckpoint
+	}
+	binding, err := scope.scopeDigest()
+	if err != nil {
+		return "", err
+	}
+	return v.followup.ReconcileRecordedFollowup(ctx, target, credential, binding)
+}
+
 // The two directions of the relay run independently. Keep only the IDs
 // needed to correlate one request and erase them after joining both sides.
 type followupObserver struct {
