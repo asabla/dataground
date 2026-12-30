@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/asabla/dataground/internal/authz"
@@ -16,36 +17,23 @@ import (
 
 // WatchFollowup pins the independently reviewed input while the owner still
 // has exclusive custody of the unused destination transport.
-func (o *OfflineProcessOwner) WatchFollowup(target authz.FollowupTarget) error {
+func (o *OfflineProcessOwner) WatchFollowup(target authz.FollowupTarget, writer FollowupObservationWriter) error {
 	if !o.mu.TryLock() {
 		return ErrCheckpoint
 	}
 	defer o.mu.Unlock()
-	if !target.Valid() || target.CheckpointTarget != o.target || !o.route.Valid() || o.hostID != o.route.Destination ||
+	if writer == nil || !target.Valid() || target.CheckpointTarget != o.target || !o.route.Valid() || o.hostID != o.route.Destination ||
 		o.retained == nil || o.observer != nil {
 		return ErrCheckpoint
 	}
-	o.observer = &followupObserver{target: target}
+	o.observer = &followupObserver{target: target, writer: writer}
 	return nil
 }
 
+// A successful return must mean the exact observation has committed.
+// Implementations must honor cancellation and accept an identical retry.
 type FollowupObservationWriter interface {
 	RecordFollowupObservation(context.Context, authz.FollowupTarget, authz.HostRoute, dgruntime.FollowupObservation) error
-}
-
-// Publish only after the relay and process have been joined. Losing the
-// worker's pipe or observing process exit cannot supply a missing result.
-func (o *OfflineProcessOwner) RecordFollowup(ctx context.Context, writer FollowupObservationWriter) error {
-	if ctx == nil || writer == nil || !o.mu.TryLock() {
-		return ErrCheckpoint
-	}
-	if o.observer == nil || !o.observer.observation.Valid() {
-		o.mu.Unlock()
-		return ErrCheckpoint
-	}
-	target, route, observation := o.observer.target, o.route, o.observer.observation
-	o.mu.Unlock()
-	return writer.RecordFollowupObservation(ctx, target, route, observation)
 }
 
 // ReconcileFollowup cannot launch a process or attach to a used transport.
@@ -61,7 +49,7 @@ func (v *OfflineVault) ReconcileFollowup(ctx context.Context, scope OfflineScope
 type followupObserver struct {
 	mu                   sync.Mutex
 	target               authz.FollowupTarget
-	observation          dgruntime.FollowupObservation
+	writer               FollowupObservationWriter
 	invalid              bool
 	resume               resumeProof
 	thread, turn, status string
@@ -80,9 +68,14 @@ func (w *followupObserver) resumed(thread offlineThread, proof resumeProof) {
 	w.thread, w.retired, w.resume = thread.ID, ids, proof
 }
 
-func (w *followupObserver) sent(frame []byte) {
+func (w *followupObserver) sent(frame []byte) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.inspectRequest(frame)
+	return !w.invalid
+}
+
+func (w *followupObserver) inspectRequest(frame []byte) {
 	var msg wireMessage
 	if json.Unmarshal(frame, &msg) != nil {
 		w.invalid = true
@@ -156,9 +149,44 @@ func uniqueObservationFields(frame []byte, depth int) bool {
 	return true
 }
 
-func (w *followupObserver) received(frame []byte) {
+// The relay has one native reader. Commit the first matching terminal frame
+// before delivery, even if the worker has already closed its end of the pipe.
+func (o *OfflineProcessOwner) captureResponse(ctx context.Context, frame []byte) error {
+	w := o.observer
+	evidence, err := w.received(frame, o.ref)
+	if err != nil || evidence.Status == "" {
+		return err
+	}
+	// A lost commit reply is safe to retry using the same evidence. The
+	// database serializes this import with transfer and the worker's receipt.
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for range 2 {
+		if bounded.Err() != nil {
+			break
+		}
+		if err := w.writer.RecordFollowupObservation(bounded, w.target, o.route, evidence); err == nil && bounded.Err() == nil {
+			return nil
+		}
+	}
+	return ErrCheckpoint
+}
+
+func (w *followupObserver) received(frame []byte, ref OfflineLaunch) (dgruntime.FollowupObservation, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	prior := w.status
+	w.inspectResponse(frame)
+	if w.invalid {
+		return dgruntime.FollowupObservation{}, ErrCheckpoint
+	}
+	if w.status == prior {
+		return dgruntime.FollowupObservation{}, nil
+	}
+	return w.evidence(ref)
+}
+
+func (w *followupObserver) inspectResponse(frame []byte) {
 	var msg wireMessage
 	if json.Unmarshal(frame, &msg) != nil {
 		w.invalid = true
@@ -194,10 +222,13 @@ func (w *followupObserver) received(frame []byte) {
 }
 
 // Called under the owner's lock once both relay goroutines have exited.
-func (w *followupObserver) finish(ref OfflineLaunch) {
-	defer func() { w.thread, w.turn, w.retired = "", "", nil }()
+func (w *followupObserver) finish() {
+	w.thread, w.turn, w.retired, w.writer = "", "", nil, nil
+}
+
+func (w *followupObserver) evidence(ref OfflineLaunch) (dgruntime.FollowupObservation, error) {
 	if w.invalid || w.status == "" || w.resume == (resumeProof{}) || ref.Target != w.target.CheckpointTarget {
-		return
+		return dgruntime.FollowupObservation{}, ErrCheckpoint
 	}
 	data, err := json.Marshal(struct {
 		Launch       OfflineLaunch
@@ -207,7 +238,11 @@ func (w *followupObserver) finish(ref OfflineLaunch) {
 		Turn, Status string
 	}{ref, w.target, w.resume, w.request, w.turn, w.status})
 	if err != nil {
-		return
+		return dgruntime.FollowupObservation{}, ErrCheckpoint
 	}
-	w.observation = dgruntime.FollowupObservation{LaunchID: ref.AttemptID, Binding: ref.Binding, EvidenceDigest: sha256.Sum256(data), Status: w.status}
+	obs := dgruntime.FollowupObservation{LaunchID: ref.AttemptID, Binding: ref.Binding, EvidenceDigest: sha256.Sum256(data), Status: w.status}
+	if !obs.Valid() {
+		return dgruntime.FollowupObservation{}, ErrCheckpoint
+	}
+	return obs, nil
 }
