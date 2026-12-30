@@ -398,11 +398,15 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		t.Fatal("replayed native attachment", err)
 	}
 	writeSessionFixture(t, filepath.Join(root, "response.sse"), 2, "Synthetic response two.")
-	next, err := session.StartTurn(ctx, dgruntime.StartRequest{Prompt: "Synthetic turn two", Model: "gpt-5.4", WorkingDir: f.Scope.WorkingDir})
-	if err != nil {
-		t.Fatal(err)
+	if f.Host != "" {
+		f.runFollowup(t, ctx, pool, session)
+	} else {
+		next, err := session.StartTurn(ctx, dgruntime.StartRequest{Prompt: "Synthetic turn two", Model: "gpt-5.4", WorkingDir: f.Scope.WorkingDir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		observeNativeSessionTurn(t, ctx, next)
 	}
-	observeNativeSessionTurn(t, ctx, next)
 	// A close alone does not wait for the owner to confirm native exit.
 	// Require that proof before committing the next generation.
 	checkpoint, err := session.Checkpoint(ctx)
@@ -473,6 +477,9 @@ func (f supervisorFixture) vault(t *testing.T, pool *pgxpool.Pool, mode string) 
 	resolve := func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return recovery }
 	if f.Host != "" {
 		store, err = store.WithHostRecovery(f.Route, f.Host, resolve)
+		if err == nil && mode == "observe" {
+			store, err = store.WithFollowupPolicy(f.reviewFollowup(t))
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

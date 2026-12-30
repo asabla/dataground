@@ -31,12 +31,13 @@ var ErrCheckpoint = errors.New("offline native checkpoint is unavailable")
 type OfflineCheckpoint struct{ state *offlineContinuation }
 
 type offlineContinuation struct {
-	scope   OfflineScope
-	thread  string
-	rollout string
-	history [32]byte
-	turns   int
-	claim   atomic.Pointer[checkpointClaim]
+	scope       OfflineScope
+	thread      string
+	rollout     string
+	history     [32]byte
+	turns       int
+	claim       atomic.Pointer[checkpointClaim]
+	archiveOnly bool
 }
 
 // Prevent silent persistence of an unusable empty checkpoint.
@@ -61,10 +62,11 @@ func (p *offlineProcess) Wait() error {
 // OfflineSession is restricted to synthetic read-only fixture workloads.
 // Ordinary Session and invocation clients always use ephemeral threads.
 type OfflineSession struct {
-	session *Session
-	scope   OfflineScope
-	process *offlineProcess
-	prior   *offlineContinuation
+	session   *Session
+	scope     OfflineScope
+	process   *offlineProcess
+	prior     *offlineContinuation
+	recovered *recoveredSession
 }
 
 func NewOfflineSession(ctx context.Context, transport execution.RuntimeSession, scope OfflineScope) (*OfflineSession, error) {
@@ -72,7 +74,7 @@ func NewOfflineSession(ctx context.Context, transport execution.RuntimeSession, 
 }
 
 func ResumeOfflineSession(ctx context.Context, transport execution.RuntimeSession, scope OfflineScope, checkpoint OfflineCheckpoint) (*OfflineSession, error) {
-	if checkpoint.state == nil || checkpoint.state.scope != scope {
+	if checkpoint.state == nil || checkpoint.state.archiveOnly || checkpoint.state.scope != scope {
 		return nil, ErrCheckpoint
 	}
 	return openOfflineSession(ctx, transport, scope, checkpoint.state)
@@ -189,6 +191,9 @@ func (s *OfflineSession) openThread(ctx context.Context, prior *offlineContinuat
 
 // StartTurn is always explicit. Opening a checkpoint never replays input.
 func (s *OfflineSession) StartTurn(ctx context.Context, request dgruntime.StartRequest) (dgruntime.Turn, error) {
+	if s.recovered != nil {
+		return nil, ErrCheckpoint
+	}
 	return s.session.StartTurn(ctx, request)
 }
 
@@ -221,6 +226,9 @@ func completedIDs(turns []json.RawMessage) ([]string, error) {
 // Checkpoint verifies the native history before destroying the old transport.
 // It returns authority only after the original app-server process has exited.
 func (s *OfflineSession) Checkpoint(ctx context.Context) (OfflineCheckpoint, error) {
+	if s.recovered != nil && !s.recovered.completed.Load() {
+		return OfflineCheckpoint{}, ErrCheckpoint
+	}
 	session := s.session
 	if !session.mu.TryLock() {
 		return OfflineCheckpoint{}, dgruntime.ErrConcurrentTurn
@@ -273,5 +281,5 @@ func (s *OfflineSession) Checkpoint(ctx context.Context) (OfflineCheckpoint, err
 			return OfflineCheckpoint{}, ErrCheckpoint
 		}
 	}
-	return OfflineCheckpoint{state: &offlineContinuation{scope: s.scope, thread: threadID, rollout: thread.Path, turns: session.turns, history: historyDigest(thread.Turns)}}, nil
+	return OfflineCheckpoint{state: &offlineContinuation{scope: s.scope, thread: threadID, rollout: thread.Path, turns: session.turns, history: historyDigest(thread.Turns), archiveOnly: s.recovered != nil}}, nil
 }
