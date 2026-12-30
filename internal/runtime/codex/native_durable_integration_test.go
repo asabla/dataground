@@ -32,6 +32,7 @@ import (
 type supervisorFixture struct {
 	LoseWorker               bool
 	RecordedOnly             bool
+	PriorRoute               authz.HostRoute
 	Invocation               fixtureInvocation
 	Route                    authz.HostRoute
 	Host                     string
@@ -529,7 +530,13 @@ func (f supervisorFixture) vault(t *testing.T, pool *pgxpool.Pool, mode string) 
 		}
 		if err == nil && (mode == "pending" || mode == "reconciled") {
 			newPolicy, action := authz.NewFollowupReconciliationPolicy, "reconcileRecoveredTurn"
-			if f.RecordedOnly {
+			switch {
+			case f.PriorRoute.Valid():
+				action = "reconcileRelocatedTurn"
+				newPolicy = func(target authz.FollowupTarget, id string, source []byte) (*authz.FollowupPolicy, error) {
+					return authz.NewRelocatedFollowupPolicy(target, f.Route, id, source)
+				}
+			case f.RecordedOnly:
 				newPolicy, action = authz.NewRecordedFollowupPolicy, "reconcileRecordedTurn"
 			}
 			policy, policyErr := newPolicy(f.followupTarget(t), "reconcile", []byte(`permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"`+action+`",resource);`))

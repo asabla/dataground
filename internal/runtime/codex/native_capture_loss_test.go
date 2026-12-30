@@ -17,8 +17,8 @@ import (
 // The outer harness can kill the entire destination PID namespace at either
 // side of the database commit. No terminal status crosses the control pipe.
 type captureNotice struct {
-	Checkpoint authz.CheckpointTarget
-	Point      string
+	Fence authz.OwnerFence
+	Point string
 }
 
 type captureBarrier struct {
@@ -46,7 +46,8 @@ func (b *captureBarrier) RecordFollowupObservation(ctx context.Context, target a
 	}
 	// The worker has not received the terminal notification. Never release
 	// that notification if the harness misses its injection window.
-	if err := json.NewEncoder(os.Stdout).Encode(captureNotice{target.CheckpointTarget, b.point}); err != nil {
+	fence := authz.OwnerFence{Target: target.CheckpointTarget, AttemptID: evidence.LaunchID, Binding: evidence.Binding}
+	if err := json.NewEncoder(os.Stdout).Encode(captureNotice{fence, b.point}); err != nil {
 		return err
 	}
 	<-ctx.Done()
@@ -98,7 +99,18 @@ func (input recoveryInput) reconcileAfterLoss(t *testing.T, ctx context.Context,
 	if err != nil || reservations != 1 || observations != expected || outcomes != 0 {
 		t.Fatal("unexpected evidence after process loss", err)
 	}
-	f.Invocation = f.claimRecovery(t, ctx, url, true)
+	if f.PriorRoute.Valid() {
+		if f.PriorRoute.Destination != f.Route.Source || !f.RecordedOnly || f.PriorRoute.WitnessKey != f.Route.WitnessKey {
+			t.Fatal("wrong replacement placement")
+		}
+		repo := persistence.NewRepository(pool)
+		if err := repo.RecordFollowupFence(ctx, f.followupTarget(t), f.PriorRoute, f.Host, input.Fence, input.Signature); err != nil {
+			t.Fatal("destination fence", err)
+		}
+	}
+	// Moving to a third host expires the lease on the previous destination.
+	// Same-host worker loss expires the local worker's lease instead.
+	f.Invocation = f.claimRecovery(t, ctx, url, !f.PriorRoute.Valid())
 	for range 2 {
 		f.run(t, ctx, url, binary, mode)
 	}
