@@ -22,6 +22,7 @@ type CurrentCheckpointPolicy func(context.Context, authz.CheckpointTarget) *auth
 // The operator supplies a separate high-entropy key outside PostgreSQL.
 // The envelope uses AES-256-GCM with a fresh library-generated nonce.
 type OfflineCheckpointStore struct {
+	followup    CurrentFollowupPolicy
 	worker      *checkpointWorker
 	route       authz.HostRoute
 	localHost   string
@@ -143,17 +144,23 @@ func (s *OfflineCheckpointStore) enter(ctx context.Context, target authz.Checkpo
 // Denials also commit their audit row. An allowed effect and its unique
 // storage receipt share one transaction, including on concurrent restore.
 func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAttempt, phase authz.CheckpointPhase, apply func(pgx.Tx) error) error {
+	_, err := s.authorizeBounded(ctx, a, phase, apply)
+	return err
+}
+
+func (s *OfflineCheckpointStore) authorizeBounded(ctx context.Context, a checkpointAttempt, phase authz.CheckpointPhase, apply func(pgx.Tx) error) (time.Time, error) {
+	var deadline time.Time
 	var worker workerDecision
 	var err error
 	if s.worker != nil {
 		worker, err = s.worker.check(ctx, s.repo, a)
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 	}
 	tx, err := s.repo.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	defer tx.Rollback(ctx)
 	t := a.target
@@ -166,7 +173,7 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 			err = lockCheckpoint(ctx, tx, t)
 		}
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 	}
 	var grantExpiry time.Time
@@ -175,12 +182,12 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 		if errors.Is(err, ErrProviderCredentialUnauthorized) {
 			// No checkpoint effect has run. Preserve the denied grant decision.
 			if commitErr := tx.Commit(ctx); commitErr != nil {
-				return commitErr
+				return time.Time{}, commitErr
 			}
-			return err
+			return time.Time{}, err
 		}
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 	}
 	result := s.decide(ctx, tx, a, phase)
@@ -188,11 +195,12 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 		result = apply(tx)
 	}
 	if result != nil && !errors.Is(result, ErrCheckpointUnavailable) && !errors.Is(result, authz.ErrDenied) && !errors.Is(result, authz.ErrUnavailable) {
-		return result
+		return time.Time{}, result
 	}
 	if result == nil && phase == authz.CheckpointEffect && s.worker != nil {
-		if err := s.worker.record(ctx, tx, a, s.destination(), grantExpiry); err != nil {
-			return err
+		deadline, err = s.worker.record(ctx, tx, a, s.destination(), grantExpiry)
+		if err != nil {
+			return time.Time{}, err
 		}
 	}
 	// Do not release an in-flight read whose lifetime elapsed while the
@@ -202,16 +210,16 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM offline_checkpoints
             WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 AND envelope IS NOT NULL
             AND (expires_at IS NULL OR expires_at>clock_timestamp()))`, t.IsolationDomainID, t.SessionID, t.CheckpointID).Scan(&live); err != nil {
-			return err
+			return time.Time{}, err
 		}
 		if !live {
-			return ErrCheckpointUnavailable
+			return time.Time{}, ErrCheckpointUnavailable
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return time.Time{}, err
 	}
-	return result
+	return deadline, result
 }
 
 func (s *OfflineCheckpointStore) decide(ctx context.Context, tx pgx.Tx, a checkpointAttempt, phase authz.CheckpointPhase) error {
@@ -232,6 +240,10 @@ func (s *OfflineCheckpointStore) decide(ctx context.Context, tx pgx.Tx, a checkp
 	if err != nil {
 		return err
 	}
+	return checkpointDecisionError(outcome)
+}
+
+func checkpointDecisionError(outcome authz.Outcome) error {
 	switch outcome {
 	case authz.OutcomeAllowed:
 		return nil

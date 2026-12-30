@@ -26,6 +26,7 @@ const CheckpointPurgeContract = "dataground.offline-checkpoint-purge/v1"
 type CheckpointAction string
 
 const (
+	continueRecoveredSession   CheckpointAction = "continueRecoveredSession"
 	SaveHostedCheckpoint       CheckpointAction = "saveHostedCheckpoint"
 	RestoreHostedCheckpoint    CheckpointAction = "restoreHostedCheckpoint"
 	RecoverHostedCheckpoint    CheckpointAction = "recoverHostedCheckpoint"
@@ -41,6 +42,8 @@ const (
 
 func (a CheckpointAction) Contract() string {
 	switch a {
+	case continueRecoveredSession:
+		return FollowupContract
 	case SaveHostedCheckpoint, RestoreHostedCheckpoint:
 		return HostedCheckpointContract
 	case RecoverHostedCheckpoint:
@@ -139,6 +142,10 @@ func (p *CheckpointPolicy) Decide(ctx context.Context, actor authn.Principal, ta
 }
 
 func (p *CheckpointPolicy) DecideOnHost(ctx context.Context, actor authn.Principal, target CheckpointTarget, action CheckpointAction, phase CheckpointPhase, route HostRoute, host string) (Outcome, PolicyDescriptor) {
+	return p.decide(ctx, actor, target, action, phase, route, host, cedar.RecordMap{})
+}
+
+func (p *CheckpointPolicy) decide(ctx context.Context, actor authn.Principal, target CheckpointTarget, action CheckpointAction, phase CheckpointPhase, route HostRoute, host string, fields cedar.RecordMap) (Outcome, PolicyDescriptor) {
 	if p == nil || p.policies == nil || p.target != target || ctx == nil || ctx.Err() != nil ||
 		action.Contract() != p.contract || (phase != CheckpointEntry && phase != CheckpointEffect) {
 		return OutcomeUnavailable, PolicyDescriptor{}
@@ -147,13 +154,12 @@ func (p *CheckpointPolicy) DecideOnHost(ctx context.Context, actor authn.Princip
 		return OutcomeDenied, p.descriptor
 	}
 	kind, _ := cedarPrincipalType(actor.Kind())
-	fields := cedar.RecordMap{
-		"isolationDomainID": cedar.String(target.IsolationDomainID),
-		"sessionID":         cedar.String(target.SessionID), "phase": cedar.String(phase),
-	}
-	if p.contract == HostedCheckpointContract || p.contract == HostRecoveryContract {
+	fields["isolationDomainID"] = cedar.String(target.IsolationDomainID)
+	fields["sessionID"] = cedar.String(target.SessionID)
+	fields["phase"] = cedar.String(phase)
+	if p.contract == HostedCheckpointContract || p.contract == HostRecoveryContract || p.contract == FollowupContract {
 		if !route.Valid() || (host != route.Source && host != route.Destination) ||
-			(action == RecoverHostedCheckpoint && host != route.Destination) || (action == SaveHostedCheckpoint && host != route.Source) {
+			((action == RecoverHostedCheckpoint || action == continueRecoveredSession) && host != route.Destination) || (action == SaveHostedCheckpoint && host != route.Source) {
 			return OutcomeDenied, p.descriptor
 		}
 		fields["hostID"] = cedar.String(host)
