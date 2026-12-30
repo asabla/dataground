@@ -12,6 +12,8 @@ import (
 	"github.com/asabla/dataground/internal/authn"
 )
 
+const RelocatedFollowupContract = "dataground.offline-relocated-followup/v1"
+
 const RecordedFollowupContract = "dataground.offline-recorded-followup/v1"
 
 const FollowupReconciliationContract = "dataground.offline-followup-reconciliation/v1"
@@ -44,8 +46,9 @@ func (t FollowupTarget) Valid() bool {
 // A separate type keeps wildcard restore or replacement grants out of turn
 // authorization. The policy resolver must pin its target independently.
 type FollowupPolicy struct {
-	target FollowupTarget
-	policy *CheckpointPolicy
+	placement HostRoute
+	target    FollowupTarget
+	policy    *CheckpointPolicy
 }
 
 func NewFollowupPolicy(target FollowupTarget, id string, source []byte) (*FollowupPolicy, error) {
@@ -60,6 +63,20 @@ func NewFollowupReconciliationPolicy(target FollowupTarget, id string, source []
 // Only this grant permits reading owner evidence without a live workspace.
 func NewRecordedFollowupPolicy(target FollowupTarget, id string, source []byte) (*FollowupPolicy, error) {
 	return newFollowupPolicy(RecordedFollowupContract, target, id, source)
+}
+
+// Pin the lost destination and its successor independently of the signed
+// fence. Even a wildcard policy must match this exact placement.
+func NewRelocatedFollowupPolicy(target FollowupTarget, placement HostRoute, id string, source []byte) (*FollowupPolicy, error) {
+	if !placement.Valid() {
+		return nil, ErrInvalid
+	}
+	p, err := newFollowupPolicy(RelocatedFollowupContract, target, id, source)
+	if err != nil {
+		return nil, err
+	}
+	p.placement = placement
+	return p, nil
 }
 
 func newFollowupPolicy(contract string, target FollowupTarget, id string, source []byte) (*FollowupPolicy, error) {
@@ -83,6 +100,13 @@ func (p *FollowupPolicy) DecideReconciliation(ctx context.Context, actor authn.P
 
 func (p *FollowupPolicy) DecideRecordedReconciliation(ctx context.Context, actor authn.Principal, t FollowupTarget, phase CheckpointPhase, route HostRoute, host string) (Outcome, PolicyDescriptor) {
 	return p.decide(ctx, actor, t, phase, route, host, reconcileRecordedTurn)
+}
+
+func (p *FollowupPolicy) DecideRelocatedReconciliation(ctx context.Context, actor authn.Principal, t FollowupTarget, phase CheckpointPhase, route HostRoute, host string) (Outcome, PolicyDescriptor) {
+	if p == nil || p.placement != route {
+		return OutcomeUnavailable, PolicyDescriptor{}
+	}
+	return p.decide(ctx, actor, t, phase, route, host, reconcileRelocatedTurn)
 }
 
 func (p *FollowupPolicy) decide(ctx context.Context, actor authn.Principal, t FollowupTarget, phase CheckpointPhase, route HostRoute, host string, action CheckpointAction) (Outcome, PolicyDescriptor) {

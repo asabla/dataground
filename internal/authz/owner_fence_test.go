@@ -50,3 +50,41 @@ func TestOfflineOwnerFenceSignatureScope(t *testing.T) {
 		t.Fatal("missing binding accepted")
 	}
 }
+
+func TestOfflineFollowupFenceScope(t *testing.T) {
+	pub, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(private)
+	checkpoint := authz.CheckpointTarget{IsolationDomainID: identity.New("iso"), SessionID: identity.New("ses"), CheckpointID: identity.New("cpt")}
+	target, err := authz.NewFollowupTarget(checkpoint, identity.New("trn"), "synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := authz.HostRoute{Source: identity.New("hst"), Destination: identity.New("hst"), WitnessKey: [32]byte(pub)}
+	replacement := identity.New("hst")
+	fence := authz.OwnerFence{Target: checkpoint, AttemptID: identity.New("cor"), Binding: [32]byte{1}}
+	for _, invalid := range []string{"", route.Source, route.Destination, replacement + "\n"} {
+		if _, err := fence.FollowupSigningBytes(target, route, invalid); err == nil {
+			t.Fatal("invalid successor")
+		}
+	}
+	msg, err := fence.FollowupSigningBytes(target, route, replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(private, msg)
+	host, err := fence.HostSigningBytes(route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fence.VerifiedForFollowup(target, route, replacement, sig) || fence.VerifiedForHost(route, sig) || fence.VerifiedForFollowup(target, route, replacement, ed25519.Sign(private, host)) {
+		t.Fatal("confused fence contracts")
+	}
+	altered := target
+	altered.PromptDigest[0] ^= 1
+	if fence.VerifiedForFollowup(altered, route, replacement, sig) || fence.VerifiedForFollowup(target, route, identity.New("hst"), sig) {
+		t.Fatal("accepted substituted input or destination")
+	}
+}

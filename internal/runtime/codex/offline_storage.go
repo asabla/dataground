@@ -29,6 +29,7 @@ type WorkspaceStorage interface {
 	CheckpointHostID() string
 	WorkspaceStartupStore
 	followupStore
+	ReconcileRelocatedFollowup(context.Context, authz.FollowupTarget, []byte, [32]byte) (string, error)
 	ReconcileRecordedFollowup(context.Context, authz.FollowupTarget, []byte, [32]byte) (string, error)
 	ReconcileFollowup(context.Context, authz.FollowupTarget, []byte, func(context.Context) ([32]byte, error)) (string, error)
 	SaveWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error

@@ -267,6 +267,14 @@ Only a committed owner observation for that reservation and launch can establish
 
 The `before-commit-lost-workspace` and `after-commit-lost-workspace` cases kill and remove the destination container at the same barriers with its entire session on private tmpfs. The replacement verifies that the session directory is absent before and after both reads. It rejects a changed historical workspace digest. With the original scope it returns `pending` before commit and `completed` after commit, using one transfer in either case.
 
+### Reconciliation after synthetic destination host loss
+
+Schema 106 permits one more placement for a recorded follow-up. For a checkpoint moved from A to B, an independent witness must exclude further starts on B and confirm the attached launch has stopped. Only then may it sign `OwnerFence.FollowupSigningBytes` for a distinct host C. The signed statement binds the original route and witness key, the destination launch and scope, the reviewed turn and prompt digest, and C. Neither a lease expiry nor the original A-to-B fence establishes loss of B.
+
+The trusted importer calls `RecordFollowupFence` with independently pinned placement and turn inputs. The immutable fence serializes with the last owner observation, worker receipt and lease claim. It prevents further reconciliation on B, new owner observations, renewals and new worker outcomes. Identical retries of previously committed evidence and the fence are safe. A conflicting successor cannot replace C. A missing observation at the fence leaves the result pending indefinitely.
+
+After import, claim a higher lease for the same operation and effect. Configure `WithHostRecovery` for B to C with the original witness key and C as the local host. Install `NewRelocatedFollowupPolicy` for that route and reviewed turn through `WithFollowupReconciliationPolicy`. Only `ReconcileRelocatedFollowup` uses the new `reconcileRelocatedTurn` authority. It rechecks the signed fence against the historical reservation and original scope while applying current restore, recovery, invocation and provider checks. The replacement can reconcile committed status only. It receives no workspace, native transport or input authority.
+
 ### Lost native resume acknowledgement
 
 The [offline pipe adapter](../../internal/runtime/codex/offline_resume.go) can reconcile a lost `thread/resume` delivery when the process owner received a valid native response. The owner checks the pinned model, fixture provider, workspace, locked approvals, read-only sandbox, disabled network and idle thread. It sends a digest bound to the launch, request ID, native thread and ordered history over the separate private confirmation pipe. Only the trusted owner may write that pipe. The digest conveys no authority on its own.

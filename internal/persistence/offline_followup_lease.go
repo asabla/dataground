@@ -24,6 +24,8 @@ func lockActiveFollowup(ctx context.Context, tx pgx.Tx, t authz.FollowupTarget, 
 		return err
 	}
 	err = tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM offline_followup_outcomes
+        WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3)
+        AND NOT EXISTS(SELECT 1 FROM offline_followup_fences
         WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3)`, t.IsolationDomainID, t.SessionID, t.CheckpointID).Scan(&active)
 	if err != nil {
 		return err

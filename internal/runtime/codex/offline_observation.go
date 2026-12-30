@@ -48,14 +48,28 @@ func (v *OfflineVault) ReconcileFollowup(ctx context.Context, scope OfflineScope
 // identifies the consumed checkpoint even when the entire scratch tree is
 // gone. Never fall back to this method after workspace verification fails.
 func (v *OfflineVault) ReconcileRecordedFollowup(ctx context.Context, scope OfflineScope, target authz.FollowupTarget, credential []byte) (string, error) {
-	if ctx == nil || v == nil || v.followup == nil || !target.Valid() || scope.target(target.CheckpointID) != target.CheckpointTarget {
-		return "", ErrCheckpoint
-	}
-	binding, err := scope.scopeDigest()
+	binding, err := v.historicalBinding(ctx, scope, target)
 	if err != nil {
 		return "", err
 	}
 	return v.followup.ReconcileRecordedFollowup(ctx, target, credential, binding)
+}
+
+// ReconcileRelocatedFollowup requires a witnessed destination loss and an
+// independently authorized replacement placement. It never opens a workspace.
+func (v *OfflineVault) ReconcileRelocatedFollowup(ctx context.Context, scope OfflineScope, target authz.FollowupTarget, credential []byte) (string, error) {
+	binding, err := v.historicalBinding(ctx, scope, target)
+	if err != nil {
+		return "", err
+	}
+	return v.followup.ReconcileRelocatedFollowup(ctx, target, credential, binding)
+}
+
+func (v *OfflineVault) historicalBinding(ctx context.Context, scope OfflineScope, target authz.FollowupTarget) ([32]byte, error) {
+	if ctx == nil || v == nil || v.followup == nil || !target.Valid() || scope.target(target.CheckpointID) != target.CheckpointTarget {
+		return [32]byte{}, ErrCheckpoint
+	}
+	return scope.scopeDigest()
 }
 
 // The two directions of the relay run independently. Keep only the IDs

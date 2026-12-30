@@ -138,6 +138,8 @@ func (f activeFollowup) decide(ctx context.Context, q followupAuditWriter, phase
 	case authz.FollowupContract:
 	case authz.FollowupReconciliationContract:
 		resolve, decide = f.store.reconcileFollowup, (*authz.FollowupPolicy).DecideReconciliation
+	case authz.RelocatedFollowupContract:
+		resolve, decide = f.store.reconcileFollowup, (*authz.FollowupPolicy).DecideRelocatedReconciliation
 	case authz.RecordedFollowupContract:
 		resolve, decide = f.store.reconcileFollowup, (*authz.FollowupPolicy).DecideRecordedReconciliation
 	default:
@@ -204,6 +206,9 @@ func (r *Repository) recordFollowup(ctx context.Context, t authz.CheckpointTarge
         (isolation_domain_id,session_id,checkpoint_id,correlation_id,status)
         SELECT $1,$2,$3,$4,$5 WHERE NOT EXISTS (
             SELECT 1 FROM offline_followup_transfers
+            WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3)
+        AND NOT EXISTS (
+            SELECT 1 FROM offline_followup_fences
             WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3)
         AND NOT EXISTS (
             SELECT 1 FROM offline_followup_observations
