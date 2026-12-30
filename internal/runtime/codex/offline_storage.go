@@ -29,6 +29,7 @@ type WorkspaceStorage interface {
 	CheckpointHostID() string
 	WorkspaceStartupStore
 	followupStore
+	ReconcileFollowup(context.Context, authz.FollowupTarget, []byte, func(context.Context) ([32]byte, error)) (string, error)
 	SaveWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
 	ConsumeWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
 }
@@ -39,7 +40,7 @@ type OfflineVault struct {
 	save     func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
 	consume  func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
 	startup  WorkspaceStartupStore
-	followup followupStore
+	followup WorkspaceStorage
 	history  bool
 	hostID   string
 }

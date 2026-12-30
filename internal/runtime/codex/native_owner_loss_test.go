@@ -61,11 +61,12 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 		os.Getenv("DATAGROUND_TEST_CHECKPOINT_DATABASE_URL") == "" || os.Getenv("DATAGROUND_TEST_CODEX_SESSION_BINARY") == "" {
 		t.Fatal("missing pinned recovery fixture")
 	}
-	t.Run("retained-scratch", func(t *testing.T) { exerciseContainerLoss(t, image, socket, false) })
-	t.Run("fresh-host", func(t *testing.T) { exerciseContainerLoss(t, image, socket, true) })
+	t.Run("retained-scratch", func(t *testing.T) { exerciseContainerLoss(t, image, socket, false, false) })
+	t.Run("fresh-host", func(t *testing.T) { exerciseContainerLoss(t, image, socket, true, false) })
+	t.Run("lost-followup-worker", func(t *testing.T) { exerciseContainerLoss(t, image, socket, true, true) })
 }
 
-func exerciseContainerLoss(t *testing.T, image, socket string, freshHost bool) {
+func exerciseContainerLoss(t *testing.T, image, socket string, freshHost, loseWorker bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	executable, err := os.Executable()
@@ -119,6 +120,7 @@ func exerciseContainerLoss(t *testing.T, image, socket string, freshHost bool) {
 	}
 	fixture, private := newSupervisorFixture(t)
 	defer clear(private)
+	fixture.LoseWorker = loseWorker
 	if freshHost {
 		fixture.Route = authz.HostRoute{Source: identity.New("hst"), Destination: identity.New("hst"), WitnessKey: fixture.Witness}
 		fixture.Host = fixture.Route.Source

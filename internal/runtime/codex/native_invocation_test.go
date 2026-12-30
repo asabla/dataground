@@ -49,14 +49,22 @@ func (f supervisorFixture) claimRecovery(t *testing.T, ctx context.Context, url 
 	if source {
 		store.admit(t, ctx, pool)
 	} else {
-		// Simulate lease timeout only after the parent has verified container loss.
+		// The parent has verified the prior container or worker exited.
+		prior := f.Route.Source
+		if f.Invocation.Claim.ID != "" {
+			prior = f.Invocation.Claim.LeaseOwner
+		}
 		result, err := pool.Exec(ctx, `UPDATE invocation_execution_operations SET lease_expires_at=clock_timestamp()-interval '1 second'
- WHERE isolation_domain_id=$1 AND lease_owner=$2 AND observed_state='running'`, scope.IsolationDomainID, f.Route.Source)
+ WHERE isolation_domain_id=$1 AND lease_owner=$2 AND observed_state='running'`, scope.IsolationDomainID, prior)
 		if err != nil || result.RowsAffected() != 1 {
-			t.Fatal("missing source lease", err)
+			t.Fatal("missing prior lease", err)
 		}
 	}
-	claim, err := store.ClaimNext(ctx, persistence.OperationKindInvocation, f.Host, 3*time.Minute)
+	leaseOwner := f.Host
+	if f.Invocation.Claim.ID != "" {
+		leaseOwner = identity.New("worker")
+	}
+	claim, err := store.ClaimNext(ctx, persistence.OperationKindInvocation, leaseOwner, 3*time.Minute)
 	if err != nil || claim == nil {
 		t.Fatal("missing runtime claim", err)
 	}
@@ -150,13 +158,18 @@ func (s fixtureAdmissionStore) installGrants(t *testing.T, ctx context.Context) 
 
 const reviewedPrompt = "Synthetic turn two"
 
-func (f supervisorFixture) reviewFollowup(t *testing.T) persistence.CurrentFollowupPolicy {
+func (f supervisorFixture) followupTarget(t *testing.T) authz.FollowupTarget {
 	t.Helper()
 	target, err := authz.NewFollowupTarget(f.target(), identity.Derived("trn", f.CheckpointID), reviewedPrompt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := authz.NewFollowupPolicy(target, "fixture-turn", []byte(`permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"continueRecoveredSession",resource) when {context.hostID==context.destinationHostID};`))
+	return target
+}
+
+func (f supervisorFixture) reviewFollowup(t *testing.T) persistence.CurrentFollowupPolicy {
+	t.Helper()
+	policy, err := authz.NewFollowupPolicy(f.followupTarget(t), "fixture-turn", []byte(`permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"continueRecoveredSession",resource) when {context.hostID==context.destinationHostID};`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +237,32 @@ func (f supervisorFixture) runFollowup(t *testing.T, ctx context.Context, pool *
 		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, id, f.Invocation.Claim.FencingToken).Scan(&checks)
 	if err != nil || checks < 2 {
 		t.Fatal("missing authorized follow-up recheck", err)
+	}
+	attempt, err := persistence.NewRepository(pool).GetInvocationRuntimeAttempt(ctx, f.Scope.IsolationDomainID, f.Invocation.Claim.ID)
+	if err != nil || attempt.Status != "reserved" {
+		t.Fatal("changed original invocation", err)
+	}
+}
+
+func (f supervisorFixture) assertReconciliation(t *testing.T, ctx context.Context, pool *pgxpool.Pool, vault *codex.OfflineVault, mode string) {
+	t.Helper()
+	want := "pending"
+	if mode == "reconciled" {
+		want = "completed"
+	}
+	status, err := vault.ReconcileFollowup(ctx, f.Scope, f.followupTarget(t), f.Credential[:])
+	if err != nil || status != want {
+		t.Fatal("wrong reconciliation result", status, err)
+	}
+	var transfers, outcomes int
+	err = pool.QueryRow(ctx, `SELECT count(*),count(o.status)
+        FROM offline_followup_transfers x
+        LEFT JOIN offline_followup_outcomes o ON (o.isolation_domain_id,o.session_id,o.checkpoint_id,o.transfer_id)
+            =(x.isolation_domain_id,x.session_id,x.checkpoint_id,x.correlation_id)
+        WHERE x.isolation_domain_id=$1 AND x.session_id=$2 AND x.checkpoint_id=$3 AND x.fencing_token=$4`,
+		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, f.Invocation.Claim.FencingToken).Scan(&transfers, &outcomes)
+	if err != nil || transfers != 1 || mode == "pending" && outcomes != 0 || mode == "reconciled" && outcomes != 1 {
+		t.Fatal("invalid transfer history", err)
 	}
 	attempt, err := persistence.NewRepository(pool).GetInvocationRuntimeAttempt(ctx, f.Scope.IsolationDomainID, f.Invocation.Claim.ID)
 	if err != nil || attempt.Status != "reserved" {
