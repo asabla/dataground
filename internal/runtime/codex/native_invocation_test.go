@@ -163,6 +163,31 @@ func (f supervisorFixture) reviewFollowup(t *testing.T) persistence.CurrentFollo
 	return func(context.Context, authz.CheckpointTarget, string) *authz.FollowupPolicy { return policy }
 }
 
+// Hold delivery of the genuine terminal notification until PostgreSQL
+// confirms the supervisor renewed this reservation on the attaching lease.
+func (f supervisorFixture) waitForRenewal(ctx context.Context, pool *pgxpool.Pool) bool {
+	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-wait.Done():
+			return false
+		case <-tick.C:
+			var renewed bool
+			err := pool.QueryRow(wait, `SELECT EXISTS(
+    SELECT 1 FROM offline_followup_renewals n
+    JOIN offline_invocation_recovery w USING(isolation_domain_id,session_id,checkpoint_id,correlation_id)
+    WHERE n.isolation_domain_id=$1 AND n.session_id=$2 AND n.checkpoint_id=$3 AND w.fencing_token=$4)`,
+				f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, f.Invocation.Claim.FencingToken).Scan(&renewed)
+			if err != nil || renewed {
+				return err == nil && renewed
+			}
+		}
+	}
+}
+
 func (f supervisorFixture) runFollowup(t *testing.T, ctx context.Context, pool *pgxpool.Pool, session *codex.OfflineSession) {
 	t.Helper()
 	id := identity.Derived("trn", f.CheckpointID)
@@ -189,6 +214,16 @@ func (f supervisorFixture) runFollowup(t *testing.T, ctx context.Context, pool *
  WHERE r.isolation_domain_id=$1 AND r.session_id=$2 AND r.checkpoint_id=$3 AND r.turn_id=$4`, f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, id).Scan(&status)
 	if err != nil || status != "completed" {
 		t.Fatal("missing follow-up completion", err)
+	}
+	var checks int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM offline_followup_decisions d
+  JOIN offline_invocation_recovery w USING(isolation_domain_id,session_id,checkpoint_id,correlation_id)
+  LEFT JOIN offline_followup_renewals n USING(isolation_domain_id,session_id,checkpoint_id,correlation_id)
+  WHERE n.correlation_id IS NULL AND d.isolation_domain_id=$1 AND d.session_id=$2 AND d.checkpoint_id=$3 AND d.turn_id=$4
+    AND d.phase='effect' AND d.outcome='allowed' AND w.fencing_token=$5`,
+		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, id, f.Invocation.Claim.FencingToken).Scan(&checks)
+	if err != nil || checks < 2 {
+		t.Fatal("missing authorized follow-up recheck", err)
 	}
 	attempt, err := persistence.NewRepository(pool).GetInvocationRuntimeAttempt(ctx, f.Scope.IsolationDomainID, f.Invocation.Claim.ID)
 	if err != nil || attempt.Status != "reserved" {
