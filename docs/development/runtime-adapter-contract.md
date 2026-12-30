@@ -265,6 +265,8 @@ The replacement still needs the same simulated destination, a higher lease for t
 
 Only a committed owner observation for that reservation and launch can establish a terminal result. Even an earlier worker receipt stays `pending` here until an independent observation confirms its status. The replacement can repeat the check without starting Codex, restoring a workspace or completing the original invocation. PostgreSQL and the trusted scope and policy inputs must survive.
 
+The `before-commit-lost-workspace` and `after-commit-lost-workspace` cases kill and remove the destination container at the same barriers with its entire session on private tmpfs. The replacement verifies that the session directory is absent before and after both reads. It rejects a changed historical workspace digest. With the original scope it returns `pending` before commit and `completed` after commit, using one transfer in either case.
+
 ### Lost native resume acknowledgement
 
 The [offline pipe adapter](../../internal/runtime/codex/offline_resume.go) can reconcile a lost `thread/resume` delivery when the process owner received a valid native response. The owner checks the pinned model, fixture provider, workspace, locked approvals, read-only sandbox, disabled network and idle thread. It sends a digest bound to the launch, request ID, native thread and ordered history over the separate private confirmation pipe. Only the trusted owner may write that pipe. The digest conveys no authority on its own.

@@ -31,6 +31,7 @@ import (
 // heap, database pool and credentials. The synthetic home is disposable.
 type supervisorFixture struct {
 	LoseWorker               bool
+	RecordedOnly             bool
 	Invocation               fixtureInvocation
 	Route                    authz.HostRoute
 	Host                     string
@@ -527,7 +528,11 @@ func (f supervisorFixture) vault(t *testing.T, pool *pgxpool.Pool, mode string) 
 			store, err = store.WithFollowupPolicy(f.reviewFollowup(t))
 		}
 		if err == nil && (mode == "pending" || mode == "reconciled") {
-			policy, policyErr := authz.NewFollowupReconciliationPolicy(f.followupTarget(t), "reconcile", []byte(`permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"reconcileRecoveredTurn",resource);`))
+			newPolicy, action := authz.NewFollowupReconciliationPolicy, "reconcileRecoveredTurn"
+			if f.RecordedOnly {
+				newPolicy, action = authz.NewRecordedFollowupPolicy, "reconcileRecordedTurn"
+			}
+			policy, policyErr := newPolicy(f.followupTarget(t), "reconcile", []byte(`permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"`+action+`",resource);`))
 			if policyErr != nil {
 				t.Fatal(policyErr)
 			}

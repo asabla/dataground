@@ -3,6 +3,7 @@ package codex_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,9 +69,18 @@ func (input recoveryInput) reconcileAfterLoss(t *testing.T, ctx context.Context,
 	default:
 		t.Fatal("unknown observation barrier")
 	}
-	// The destination volume retains the workspace needed for authorization.
-	// Eliminate native history before the first read to exclude replay.
-	if err := os.RemoveAll(filepath.Join(root, "home")); err != nil {
+	if f.RecordedOnly {
+		// A new tmpfs must contain neither the session directory nor its
+		// native home. Reconciliation must leave that tree absent.
+		assertAbsent := func() {
+			t.Helper()
+			if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unexpected session scratch", err)
+			}
+		}
+		assertAbsent()
+		defer assertAbsent()
+	} else if err := os.RemoveAll(filepath.Join(root, "home")); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := persistence.OpenPool(ctx, url)

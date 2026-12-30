@@ -250,17 +250,32 @@ func (f supervisorFixture) assertReconciliation(t *testing.T, ctx context.Contex
 	if mode == "reconciled" {
 		want = "completed"
 	}
-	status, err := vault.ReconcileFollowup(ctx, f.Scope, f.followupTarget(t), f.Credential[:])
+	target := f.followupTarget(t)
+	read, contract := vault.ReconcileFollowup, authz.FollowupReconciliationContract
+	if f.RecordedOnly {
+		if status, err := read(ctx, f.Scope, target, f.Credential[:]); status != "" || !errors.Is(err, codex.ErrCheckpoint) {
+			t.Fatal("workspace verification silently fell back", err)
+		}
+		read, contract = vault.ReconcileRecordedFollowup, authz.RecordedFollowupContract
+		changed := f.Scope
+		changed.WorkspaceDigest[0] ^= 1
+		if status, err := read(ctx, changed, target, f.Credential[:]); status != "" || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
+			t.Fatal("accepted a different historical scope", err)
+		}
+	}
+	status, err := read(ctx, f.Scope, target, f.Credential[:])
 	if err != nil || status != want {
 		t.Fatal("wrong reconciliation result", status, err)
 	}
 	var transfers, outcomes int
 	err = pool.QueryRow(ctx, `SELECT count(*),count(o.status)
         FROM offline_followup_transfers x
+        JOIN offline_followup_decisions d USING(isolation_domain_id,session_id,checkpoint_id,correlation_id,phase)
         LEFT JOIN offline_followup_outcomes o ON (o.isolation_domain_id,o.session_id,o.checkpoint_id,o.transfer_id)
             =(x.isolation_domain_id,x.session_id,x.checkpoint_id,x.correlation_id)
-        WHERE x.isolation_domain_id=$1 AND x.session_id=$2 AND x.checkpoint_id=$3 AND x.fencing_token=$4`,
-		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, f.Invocation.Claim.FencingToken).Scan(&transfers, &outcomes)
+        WHERE x.isolation_domain_id=$1 AND x.session_id=$2 AND x.checkpoint_id=$3 AND x.fencing_token=$4
+          AND d.contract=$5 AND d.outcome='allowed'`,
+		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, f.Invocation.Claim.FencingToken, contract).Scan(&transfers, &outcomes)
 	if err != nil || transfers != 1 || mode == "pending" && outcomes != 0 || mode == "reconciled" && outcomes != 1 {
 		t.Fatal("invalid transfer history", err)
 	}
