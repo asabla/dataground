@@ -15,3 +15,17 @@ type FollowupPermit struct {
 	Check  func(context.Context) error
 	Record func(context.Context, string) error
 }
+
+// FollowupObservation is private process-owner evidence. The owner pins the
+// platform turn independently and never exports raw native IDs or messages.
+type FollowupObservation struct {
+	LaunchID       string
+	Binding        [32]byte
+	EvidenceDigest [32]byte
+	Status         string
+}
+
+func (o FollowupObservation) Valid() bool {
+	return o.LaunchID != "" && o.Binding != ([32]byte{}) && o.EvidenceDigest != ([32]byte{}) &&
+		(o.Status == "completed" || o.Status == "failed" || o.Status == "interrupted")
+}

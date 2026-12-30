@@ -239,6 +239,14 @@ An interrupt acknowledgement alone leaves the outcome unknown. A late completion
 
 The pinned offline container fixture delays delivery of the genuine terminal notification until PostgreSQL confirms a renewal after simulated host loss. Scripted frames and a simulated clock exercise active interruption, delayed replies, final denial and persistence failure. This does not qualify live cancellation, production lease supervision or public session continuation.
 
+### Reconciliation after synthetic follow-up worker loss
+
+Schema 104 lets a later worker take responsibility for an unresolved follow-up on the same destination. Install a separate `NewFollowupReconciliationPolicy` for `reconcileRecoveredTurn` through `WithFollowupReconciliationPolicy`. A continuation grant alone cannot transfer ownership. The replacement needs a higher fencing token for the same invocation and effect, the original actor, the exact reviewed turn and prompt digest, the pinned route and a fresh workspace verification. Restore, host recovery, reconciliation, runtime and provider checks still apply.
+
+`ReconcileFollowup` returns `pending` until the trusted process owner supplies a matching terminal observation through the database-authorized `RecordFollowupObservation` import. Restrict that writer to the independent owner. The database checks the reservation, launch, reviewed input, host route and binding. It relies on the owner for the truth of the native observation. A missing start reply, exit or disconnected pipe alone cannot establish an outcome.
+
+Each replacement lease can acquire one immutable transfer receipt. Transfer and the original worker’s last receipt serialize on the same reservation. Once transferred, the old worker cannot write the outcome. A repeat check under current authority can finish a pending transfer or read the recorded status after a lost commit reply. The replacement receives no transport, prompt, replay permission or checkpoint. The original invocation stays reserved.
+
 ### Lost native resume acknowledgement
 
 The [offline pipe adapter](../../internal/runtime/codex/offline_resume.go) can reconcile a lost `thread/resume` delivery when the process owner received a valid native response. The owner checks the pinned model, fixture provider, workspace, locked approvals, read-only sandbox, disabled network and idle thread. It sends a digest bound to the launch, request ID, native thread and ordered history over the separate private confirmation pipe. Only the trusted owner may write that pipe. The digest conveys no authority on its own.
