@@ -22,6 +22,7 @@ type CurrentCheckpointPolicy func(context.Context, authz.CheckpointTarget) *auth
 // The operator supplies a separate high-entropy key outside PostgreSQL.
 // The envelope uses AES-256-GCM with a fresh library-generated nonce.
 type OfflineCheckpointStore struct {
+	worker      *checkpointWorker
 	route       authz.HostRoute
 	localHost   string
 	hostPolicy  CurrentCheckpointPolicy
@@ -105,6 +106,7 @@ func (s *OfflineCheckpointStore) restoreAction() authz.CheckpointAction {
 }
 
 type checkpointAttempt struct {
+	invocation  *checkpointInvocation
 	route       authz.HostRoute
 	localHost   string
 	target      authz.CheckpointTarget
@@ -120,6 +122,9 @@ func (s *OfflineCheckpointStore) enter(ctx context.Context, target authz.Checkpo
 	attempt := checkpointAttempt{target: target, action: action, correlation: identity.New("cor")}
 	if action.Contract() == authz.HostedCheckpointContract || action.Contract() == authz.HostRecoveryContract {
 		attempt.route, attempt.localHost = s.route, s.localHost
+		if s.worker != nil {
+			attempt.invocation = &checkpointInvocation{OperationID: s.worker.claim.ID, EffectID: s.worker.effect.EffectID}
+		}
 	}
 	scoped, err := authn.WithAuthenticationAttemptScope(ctx, authn.AuthenticationAttemptScope{IsolationDomainID: target.IsolationDomainID, CorrelationID: attempt.correlation})
 	if err != nil {
@@ -138,6 +143,14 @@ func (s *OfflineCheckpointStore) enter(ctx context.Context, target authz.Checkpo
 // Denials also commit their audit row. An allowed effect and its unique
 // storage receipt share one transaction, including on concurrent restore.
 func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAttempt, phase authz.CheckpointPhase, apply func(pgx.Tx) error) error {
+	var worker workerDecision
+	var err error
+	if s.worker != nil {
+		worker, err = s.worker.check(ctx, s.repo, a)
+		if err != nil {
+			return err
+		}
+	}
 	tx, err := s.repo.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return err
@@ -156,12 +169,31 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 			return err
 		}
 	}
+	var grantExpiry time.Time
+	if s.worker != nil {
+		grantExpiry, err = worker.lock(ctx, tx)
+		if errors.Is(err, ErrProviderCredentialUnauthorized) {
+			// No checkpoint effect has run. Preserve the denied grant decision.
+			if commitErr := tx.Commit(ctx); commitErr != nil {
+				return commitErr
+			}
+			return err
+		}
+		if err != nil {
+			return err
+		}
+	}
 	result := s.decide(ctx, tx, a, phase)
 	if result == nil && apply != nil {
 		result = apply(tx)
 	}
 	if result != nil && !errors.Is(result, ErrCheckpointUnavailable) && !errors.Is(result, authz.ErrDenied) && !errors.Is(result, authz.ErrUnavailable) {
 		return result
+	}
+	if result == nil && phase == authz.CheckpointEffect && s.worker != nil {
+		if err := s.worker.record(ctx, tx, a, s.destination(), grantExpiry); err != nil {
+			return err
+		}
 	}
 	// Do not release an in-flight read whose lifetime elapsed while the
 	// envelope was being checked or the receipt was being written.
@@ -214,18 +246,19 @@ func (a checkpointAttempt) associatedData(binding [32]byte) ([]byte, error) {
 	if binding == ([32]byte{}) {
 		return nil, authz.ErrInvalid
 	}
-	// Keep the v1-v3 encoding stable. Both hosts must authenticate the
+	// Omit unselected fields to preserve older vaults. Both hosts authenticate the
 	// same route, even when they share the checkpoint key.
 	var route *authz.HostRoute
 	if a.action.Contract() == authz.HostedCheckpointContract {
 		route = &a.route
 	}
 	return json.Marshal(struct {
-		Version string
-		Target  authz.CheckpointTarget
-		Binding [32]byte
-		Route   *authz.HostRoute `json:",omitempty"`
-	}{a.action.Contract(), a.target, binding, route})
+		Version    string
+		Target     authz.CheckpointTarget
+		Binding    [32]byte
+		Route      *authz.HostRoute      `json:",omitempty"`
+		Invocation *checkpointInvocation `json:",omitempty"`
+	}{a.action.Contract(), a.target, binding, route, a.invocation})
 }
 
 // Save takes ownership of the private buffer returned by prepare. A lost

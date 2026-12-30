@@ -1,0 +1,145 @@
+package codex_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/asabla/dataground/internal/identity"
+	"github.com/asabla/dataground/internal/persistence"
+	"github.com/asabla/dataground/internal/reconcile"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Each run has an independent domain, even when both binaries share the
+// disposable database. Reference admission may advance only this fixture.
+type fixtureAdmissionStore struct {
+	*persistence.Repository
+	scope reconcile.InvocationAuthorizationPolicyScope
+}
+
+func (s fixtureAdmissionStore) ClaimNext(ctx context.Context, kind, owner string, duration time.Duration) (*persistence.OperationClaim, error) {
+	return s.ClaimNextForServiceRevision(ctx, kind, s.scope.IsolationDomainID, s.scope.ServiceID, s.scope.RevisionID, owner, duration)
+}
+
+type fixtureInvocation struct {
+	Scope  reconcile.InvocationAuthorizationPolicyScope
+	Claim  persistence.OperationClaim
+	Effect persistence.EffectRecord
+}
+
+func (f supervisorFixture) claimRecovery(t *testing.T, ctx context.Context, url string) fixtureInvocation {
+	t.Helper()
+	pool, err := persistence.OpenPool(ctx, url)
+	if err != nil {
+		t.Fatal("open fixture database")
+	}
+	defer pool.Close()
+	scope := reconcile.InvocationAuthorizationPolicyScope{
+		IsolationDomainID: f.Scope.IsolationDomainID, ServiceID: identity.Derived("svc", f.Scope.SessionID), RevisionID: identity.Derived("rev", f.Scope.SessionID),
+	}
+	store := fixtureAdmissionStore{persistence.NewRepository(pool), scope}
+	source := f.Host == f.Route.Source
+	if source {
+		store.admit(t, ctx, pool)
+	} else {
+		// Simulate lease timeout only after the parent has verified container loss.
+		result, err := pool.Exec(ctx, `UPDATE invocation_execution_operations SET lease_expires_at=clock_timestamp()-interval '1 second'
+ WHERE isolation_domain_id=$1 AND lease_owner=$2 AND observed_state='running'`, scope.IsolationDomainID, f.Route.Source)
+		if err != nil || result.RowsAffected() != 1 {
+			t.Fatal("missing source lease", err)
+		}
+	}
+	claim, err := store.ClaimNext(ctx, persistence.OperationKindInvocation, f.Host, 3*time.Minute)
+	if err != nil || claim == nil {
+		t.Fatal("missing runtime claim", err)
+	}
+	effect, err := store.PrepareEffect(ctx, *claim, "run-invocation", sha256.Sum256([]byte(scope.IsolationDomainID+":"+claim.ID+":run-invocation")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source {
+		if _, err := store.BeginInvocationRuntimeAttempt(ctx, *claim, effect); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return fixtureInvocation{Scope: scope, Claim: *claim, Effect: effect}
+}
+
+func (s fixtureAdmissionStore) admit(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	scope := s.scope
+	key := func(name string) persistence.Idempotency {
+		return persistence.Idempotency{
+			IsolationDomainID: scope.IsolationDomainID, Method: http.MethodPost, Path: "/fixture/" + name,
+			Key: "fixture-" + name, RequestDigest: sha256.Sum256([]byte(name)),
+		}
+	}
+	if _, err := s.CreateService(ctx, key("service"), persistence.CreateServiceInput{
+		ID: scope.ServiceID, Name: "fixture", ActorID: "synthetic_owner", CorrelationID: identity.New("cor"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRevision(ctx, key("revision"), persistence.CreateRevisionInput{
+		ID: scope.RevisionID, ServiceID: scope.ServiceID, RuntimeProfile: reconcile.CodexAppServerRuntimeProfileV1,
+		ActorID: "synthetic_owner", CorrelationID: identity.New("cor"), RequiredCapabilities: []string{"tool"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Publication is a fixture prerequisite, not part of this qualification.
+	if _, err := pool.Exec(ctx, `UPDATE service_revisions SET state='published' WHERE isolation_domain_id=$1 AND id=$2`, scope.IsolationDomainID, scope.RevisionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AssignAlias(ctx, key("alias"), persistence.AssignAliasInput{
+		ID: identity.New("als"), ServiceID: scope.ServiceID, Name: "stable", RevisionID: scope.RevisionID,
+		ActorID: "synthetic_owner", CorrelationID: identity.New("cor"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.installGrants(t, ctx)
+	dispatch := &persistence.InvocationDispatchTarget{
+		IsolationDomainID: scope.IsolationDomainID, ServiceID: scope.ServiceID,
+		RevisionID: scope.RevisionID, RuntimeProfile: reconcile.CodexAppServerRuntimeProfileV1,
+	}
+	if _, err := s.AcceptInvocation(ctx, key("invoke"), persistence.AcceptInvocationInput{
+		ID: identity.New("inv"), ServiceID: scope.ServiceID, Alias: "stable", DispatchTarget: dispatch,
+		ActorID: "synthetic_owner", CorrelationID: identity.New("cor"), Deadline: time.Now().Add(5 * time.Minute),
+		Input: map[string]any{"prompt": "Synthetic turn one"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	worker := reconcile.New(s, reconcile.NewReferenceDriver(pool), "fixture-admission")
+	for range 2 {
+		if ran, err := worker.RunOne(ctx, persistence.OperationKindInvocation); err != nil || !ran {
+			t.Fatal("fixture admission", err)
+		}
+	}
+}
+
+func (s fixtureAdmissionStore) installGrants(t *testing.T, ctx context.Context) {
+	t.Helper()
+	p, err := reconcile.NewInvocationAuthorizationPolicy(s.scope, "synthetic", reconcile.CanonicalInvocationCedarSchema(), []byte(`permit(principal,action == DataGround::Action::"run",resource)
+ when { context.runtime.approvalMode == "locked" && context.runtime.sandboxMode == "read-only" };`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := sha256.Sum256([]byte("disposable synthetic recovery"))
+	if err := s.InstallInvocationAuthorizationPolicy(ctx, persistence.InvocationAuthorizationPolicyRecord{
+		Contract: p.Contract, IsolationDomainID: p.IsolationDomainID, ServiceID: p.ServiceID, RevisionID: p.RevisionID,
+		PolicySetID: p.PolicySetID, PolicyDigest: p.Digest[:], Schema: p.Schema, Policies: p.Policies,
+		InstalledBy: "fixture", InstallationCorrelationID: identity.New("cor"), ReasonDigest: reason[:],
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := s.ChangeProviderCredentialGrant(ctx, persistence.ProviderCredentialGrantChange{
+		Contract: persistence.ProviderCredentialGrantContract, IsolationDomainID: p.IsolationDomainID, RevisionID: p.RevisionID,
+		ProviderProfile: "dataground_session_fixture",
+		Purpose:         persistence.ProviderCredentialPurposeAgentInference, Generation: 1, Operation: "activate", ActivatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(5 * time.Minute),
+		ActorID: "fixture", ReasonDigest: reason[:], CorrelationID: identity.New("cor"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
