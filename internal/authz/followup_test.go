@@ -36,6 +36,29 @@ func TestFollowupRequiresExactReviewedInputAndDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	recorded, err := NewRecordedFollowupPolicy(target, "fixture", []byte("permit(principal,action,resource);"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []*FollowupPolicy{nil, policy, reconcile} {
+		if got, _ := other.DecideRecordedReconciliation(t.Context(), actor, target, CheckpointEffect, route, route.Destination); got != OutcomeUnavailable {
+			t.Fatal("unrelated grant authorized a recorded result")
+		}
+	}
+	if got, _ := recorded.DecideReconciliation(t.Context(), actor, target, CheckpointEffect, route, route.Destination); got != OutcomeUnavailable {
+		t.Fatal("recorded grant authorized workspace reconciliation")
+	}
+	if got, _ := recorded.Decide(t.Context(), actor, target, CheckpointEffect, route, route.Destination); got != OutcomeUnavailable {
+		t.Fatal("recorded grant authorized input")
+	}
+	if got, _ := recorded.DecideRecordedReconciliation(t.Context(), actor, target, CheckpointEntry, route, route.Source); got != OutcomeDenied {
+		t.Fatal("recorded result on source")
+	}
+	changed := target
+	changed.PromptDigest[0] ^= 1
+	if got, _ := recorded.DecideRecordedReconciliation(t.Context(), actor, changed, CheckpointEffect, route, route.Destination); got != OutcomeUnavailable {
+		t.Fatal("substituted recorded prompt")
+	}
 	if got, _ := policy.DecideReconciliation(t.Context(), actor, target, CheckpointEffect, route, route.Destination); got != OutcomeUnavailable {
 		t.Fatal("input policy transferred a turn")
 	}

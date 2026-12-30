@@ -41,7 +41,7 @@ func (s *OfflineCheckpointStore) ReserveFollowup(ctx context.Context, t authz.Fo
 	if err != nil {
 		return zero, err
 	}
-	active := activeFollowup{store: s, target: t, restore: restore, recovery: recovery, verify: verify}
+	active := activeFollowup{contract: authz.FollowupContract, store: s, target: t, restore: restore, recovery: recovery, verify: verify}
 	binding, deadline, err := active.authorize(ctx, func(tx pgx.Tx, binding [32]byte) error {
 		return s.reserveAttachedTurn(ctx, tx, restore, t.TurnID, launch, binding)
 	})
@@ -61,7 +61,7 @@ func (s *OfflineCheckpointStore) ReserveFollowup(ctx context.Context, t authz.Fo
 // retaining the submitted credential or prompt. Rechecks use value copies
 // so concurrent observations cannot change the original audit correlation.
 type activeFollowup struct {
-	reconciliation    bool
+	contract          string
 	store             *OfflineCheckpointStore
 	target            authz.FollowupTarget
 	restore, recovery checkpointAttempt
@@ -133,16 +133,22 @@ type followupAuditWriter interface {
 
 func (f activeFollowup) decide(ctx context.Context, q followupAuditWriter, phase authz.CheckpointPhase) error {
 	a, t := f.restore, f.target
-	resolve, contract, decide := f.store.followup, authz.FollowupContract, (*authz.FollowupPolicy).Decide
-	if f.reconciliation {
-		resolve, contract, decide = f.store.reconcileFollowup, authz.FollowupReconciliationContract, (*authz.FollowupPolicy).DecideReconciliation
+	resolve, decide := f.store.followup, (*authz.FollowupPolicy).Decide
+	switch f.contract {
+	case authz.FollowupContract:
+	case authz.FollowupReconciliationContract:
+		resolve, decide = f.store.reconcileFollowup, (*authz.FollowupPolicy).DecideReconciliation
+	case authz.RecordedFollowupContract:
+		resolve, decide = f.store.reconcileFollowup, (*authz.FollowupPolicy).DecideRecordedReconciliation
+	default:
+		return authz.ErrInvalid
 	}
 	policy := resolve(ctx, a.target, t.TurnID)
 	outcome, descriptor := decide(policy, ctx, a.actor, t, phase, a.route, a.localHost)
 	_, err := q.Exec(ctx, `INSERT INTO offline_followup_decisions
         (isolation_domain_id,session_id,checkpoint_id,correlation_id,phase,turn_id,prompt_digest,contract,policy_set_id,policy_digest,outcome)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),$11)`,
-		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, t.TurnID, t.PromptDigest[:], contract, descriptor.PolicySetID, descriptor.Digest, outcome)
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, t.TurnID, t.PromptDigest[:], f.contract, descriptor.PolicySetID, descriptor.Digest, outcome)
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,8 @@ import (
 	"github.com/asabla/dataground/internal/authn"
 )
 
+const RecordedFollowupContract = "dataground.offline-recorded-followup/v1"
+
 const FollowupReconciliationContract = "dataground.offline-followup-reconciliation/v1"
 
 const FollowupContract = "dataground.offline-followup/v1"
@@ -55,6 +57,11 @@ func NewFollowupReconciliationPolicy(target FollowupTarget, id string, source []
 	return newFollowupPolicy(FollowupReconciliationContract, target, id, source)
 }
 
+// Only this grant permits reading owner evidence without a live workspace.
+func NewRecordedFollowupPolicy(target FollowupTarget, id string, source []byte) (*FollowupPolicy, error) {
+	return newFollowupPolicy(RecordedFollowupContract, target, id, source)
+}
+
 func newFollowupPolicy(contract string, target FollowupTarget, id string, source []byte) (*FollowupPolicy, error) {
 	if !target.Valid() {
 		return nil, ErrInvalid
@@ -72,6 +79,10 @@ func (p *FollowupPolicy) Decide(ctx context.Context, actor authn.Principal, t Fo
 
 func (p *FollowupPolicy) DecideReconciliation(ctx context.Context, actor authn.Principal, t FollowupTarget, phase CheckpointPhase, route HostRoute, host string) (Outcome, PolicyDescriptor) {
 	return p.decide(ctx, actor, t, phase, route, host, reconcileRecoveredTurn)
+}
+
+func (p *FollowupPolicy) DecideRecordedReconciliation(ctx context.Context, actor authn.Principal, t FollowupTarget, phase CheckpointPhase, route HostRoute, host string) (Outcome, PolicyDescriptor) {
+	return p.decide(ctx, actor, t, phase, route, host, reconcileRecordedTurn)
 }
 
 func (p *FollowupPolicy) decide(ctx context.Context, actor authn.Principal, t FollowupTarget, phase CheckpointPhase, route HostRoute, host string, action CheckpointAction) (Outcome, PolicyDescriptor) {

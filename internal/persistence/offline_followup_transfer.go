@@ -93,6 +93,19 @@ func (repo *Repository) RecordFollowupObservation(ctx context.Context, t authz.F
 // Pending means no confirmed terminal evidence. A retry never releases input,
 // checkpoint metadata, native transport or a new turn permit.
 func (s *OfflineCheckpointStore) ReconcileFollowup(ctx context.Context, t authz.FollowupTarget, credential []byte, verify func(context.Context) ([32]byte, error)) (string, error) {
+	return s.reconcileReservedFollowup(ctx, t, credential, authz.FollowupReconciliationContract, verify)
+}
+
+// ReconcileRecordedFollowup uses the historical binding only for an exact
+// reservation match. It cannot verify current files or issue a turn permit.
+func (s *OfflineCheckpointStore) ReconcileRecordedFollowup(ctx context.Context, t authz.FollowupTarget, credential []byte, binding [32]byte) (string, error) {
+	if binding == ([32]byte{}) {
+		return "", authz.ErrInvalid
+	}
+	return s.reconcileReservedFollowup(ctx, t, credential, authz.RecordedFollowupContract, func(ctx context.Context) ([32]byte, error) { return binding, ctx.Err() })
+}
+
+func (s *OfflineCheckpointStore) reconcileReservedFollowup(ctx context.Context, t authz.FollowupTarget, credential []byte, contract string, verify func(context.Context) ([32]byte, error)) (string, error) {
 	if !s.InvocationRecoveryBound() || !s.destination() || s.reconcileFollowup == nil || !t.Valid() || verify == nil {
 		return "", authz.ErrInvalid
 	}
@@ -104,7 +117,7 @@ func (s *OfflineCheckpointStore) ReconcileFollowup(ctx context.Context, t authz.
 	if err != nil {
 		return "", err
 	}
-	f := activeFollowup{store: s, target: t, restore: restore, recovery: recovery, verify: verify, reconciliation: true}
+	f := activeFollowup{store: s, target: t, restore: restore, recovery: recovery, verify: verify, contract: contract}
 	var status string
 	_, _, err = f.authorize(ctx, func(tx pgx.Tx, binding [32]byte) error {
 		r, err := lockReservedInput(ctx, tx, t, s.route, binding)
@@ -115,7 +128,7 @@ func (s *OfflineCheckpointStore) ReconcileFollowup(ctx context.Context, t authz.
 			r.effect != s.worker.effect.EffectID || r.fence >= s.worker.claim.FencingToken {
 			return ErrCheckpointUnavailable
 		}
-		status, err = f.reconcile(ctx, tx, r.id)
+		status, err = f.reconcile(ctx, tx, r)
 		return err
 	})
 	if err != nil {
@@ -124,12 +137,21 @@ func (s *OfflineCheckpointStore) ReconcileFollowup(ctx context.Context, t authz.
 	return status, nil
 }
 
-func (f activeFollowup) reconcile(ctx context.Context, tx pgx.Tx, id string) (string, error) {
-	t := f.target
+func (f activeFollowup) reconcile(ctx context.Context, tx pgx.Tx, r followupReservation) (string, error) {
+	t, id := f.target, r.id
 	var status string
-	err := tx.QueryRow(ctx, `SELECT status FROM offline_followup_outcomes
-        WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 AND correlation_id=$4`,
-		t.IsolationDomainID, t.SessionID, t.CheckpointID, id).Scan(&status)
+	// An older worker may have written a receipt without an independent
+	// observation. Never release that receipt on the evidence-only path.
+	var confirmed bool
+	err := tx.QueryRow(ctx, `SELECT o.status, COALESCE(e.reservation_id=$4 AND e.launch_id=$5,false)
+        FROM offline_followup_outcomes o
+        LEFT JOIN offline_followup_observations e USING(isolation_domain_id,session_id,checkpoint_id,status)
+        WHERE o.isolation_domain_id=$1 AND o.session_id=$2 AND o.checkpoint_id=$3
+          AND o.correlation_id=$4`,
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, id, r.launch).Scan(&status, &confirmed)
+	if err == nil && f.contract == authz.RecordedFollowupContract && !confirmed {
+		return "pending", nil
+	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return status, err
 	}
@@ -148,8 +170,8 @@ func (f activeFollowup) reconcile(ctx context.Context, tx pgx.Tx, id string) (st
         FROM offline_followup_transfers x
         JOIN offline_followup_observations o USING(isolation_domain_id,session_id,checkpoint_id,reservation_id)
         WHERE x.isolation_domain_id=$1 AND x.session_id=$2 AND x.checkpoint_id=$3
-          AND x.reservation_id=$4 AND x.fencing_token=$5
-        RETURNING status`, t.IsolationDomainID, t.SessionID, t.CheckpointID, id, token).Scan(&status)
+          AND x.reservation_id=$4 AND x.fencing_token=$5 AND o.launch_id=$6
+        RETURNING status`, t.IsolationDomainID, t.SessionID, t.CheckpointID, id, token, r.launch).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "pending", nil
 	}
