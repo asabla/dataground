@@ -18,7 +18,13 @@ import (
 	"github.com/asabla/dataground/internal/runtime/codex"
 )
 
+const (
+	beforeObservation = "before-commit"
+	afterObservation  = "after-commit"
+)
+
 type recoveryInput struct {
+	CrashAt   string
 	Fixture   supervisorFixture
 	Fence     authz.OwnerFence
 	Signature [64]byte
@@ -49,7 +55,8 @@ func awaitContainerLoss(t *testing.T, ctx context.Context, scope codex.OfflineSc
 }
 
 // Run from the CI host with the exact test executable mounted in each
-// container. Both cases retain PostgreSQL. Only the first shares scratch.
+// container. All cases retain PostgreSQL. A second container on the same
+// simulated host can retain its private volume, never another host's files.
 func TestNativeCodexContainerLoss(t *testing.T) {
 	image := os.Getenv("DATAGROUND_TEST_RECOVERY_IMAGE")
 	if image == "" {
@@ -61,12 +68,14 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 		os.Getenv("DATAGROUND_TEST_CHECKPOINT_DATABASE_URL") == "" || os.Getenv("DATAGROUND_TEST_CODEX_SESSION_BINARY") == "" {
 		t.Fatal("missing pinned recovery fixture")
 	}
-	t.Run("retained-scratch", func(t *testing.T) { exerciseContainerLoss(t, image, socket, false, false) })
-	t.Run("fresh-host", func(t *testing.T) { exerciseContainerLoss(t, image, socket, true, false) })
-	t.Run("lost-followup-worker", func(t *testing.T) { exerciseContainerLoss(t, image, socket, true, true) })
+	for _, scenario := range []string{"retained-scratch", "fresh-host", "lost-followup-worker", beforeObservation, afterObservation} {
+		t.Run(scenario, func(t *testing.T) { exerciseContainerLoss(t, image, socket, scenario) })
+	}
 }
 
-func exerciseContainerLoss(t *testing.T, image, socket string, freshHost, loseWorker bool) {
+func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
+	freshHost := scenario != "retained-scratch"
+	loseBoth := scenario == beforeObservation || scenario == afterObservation
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	executable, err := os.Executable()
@@ -91,19 +100,20 @@ func exerciseContainerLoss(t *testing.T, image, socket string, freshHost, loseWo
 		}
 	}
 	validID := regexp.MustCompile(`^[a-f0-9]{64}$`)
-	// Each host gets a private tmpfs that disappears with the container.
-	// The local replacement case keeps its original named volume.
-	scratchFlag, scratch := "--tmpfs", "/tmp:rw,exec,size=256m"
-	if !freshHost {
-		volume := docker("volume", "create")
+	var volume string
+	if !freshHost || loseBoth {
+		volume = docker("volume", "create")
 		if !validID.MatchString(volume) {
 			t.Fatal("unexpected volume identity")
 		}
 		defer cleanup("volume", "rm", volume)
-		scratchFlag, scratch = "--mount", "type=volume,source="+volume+",target=/tmp"
 	}
 	create := func(stage string) string {
 		t.Helper()
+		scratchFlag, scratch := "--tmpfs", "/tmp:rw,exec,size=256m"
+		if !freshHost || (loseBoth && stage != "victim") {
+			scratchFlag, scratch = "--mount", "type=volume,source="+volume+",target=/tmp"
+		}
 		args := []string{"create", "-i", "--network", "none", "--read-only", "--restart=no",
 			"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 			scratchFlag, scratch,
@@ -120,7 +130,7 @@ func exerciseContainerLoss(t *testing.T, image, socket string, freshHost, loseWo
 	}
 	fixture, private := newSupervisorFixture(t)
 	defer clear(private)
-	fixture.LoseWorker = loseWorker
+	fixture.LoseWorker = scenario == "lost-followup-worker"
 	if freshHost {
 		fixture.Route = authz.HostRoute{Source: identity.New("hst"), Destination: identity.New("hst"), WitnessKey: fixture.Witness}
 		fixture.Host = fixture.Route.Source
@@ -137,52 +147,58 @@ func exerciseContainerLoss(t *testing.T, image, socket string, freshHost, loseWo
 		cmd.Stdin = bytes.NewReader(data)
 		return cmd
 	}
-	victim := create("victim")
-	removed := false
-	defer func() {
-		if !removed {
-			cleanup("rm", "-fv", victim)
+	killAtBarrier := func(stage string, ready func(*json.Decoder) bool) {
+		t.Helper()
+		victim := create(stage)
+		removed := false
+		defer func() {
+			if !removed {
+				cleanup("rm", "-fv", victim)
+			}
+		}()
+		cmd := start(victim)
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
-	cmd := start(victim)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	joined := false
-	defer func() {
-		if !joined {
-			cancel()
-			_ = cmd.Wait()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
 		}
-	}()
+		joined := false
+		defer func() {
+			if !joined {
+				cancel()
+				_ = cmd.Wait()
+			}
+		}()
+		if !ready(json.NewDecoder(io.LimitReader(stdout, 4096))) {
+			t.Fatalf("missing %s loss barrier", stage)
+		}
+		// An EOF or a disconnected Docker client is not evidence. Confirm
+		// terminal state and remove the private PID namespace before replacement.
+		if docker("kill", "--signal=KILL", victim) != victim {
+			t.Fatal("unconfirmed kill")
+		}
+		waitErr := cmd.Wait()
+		joined = true
+		if waitErr == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 137 {
+			t.Fatal("owner did not exit on SIGKILL")
+		}
+		const fields = "{{.Id}} {{.Image}} {{.State.Status}} {{.State.ExitCode}} {{.RestartCount}} {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.NetworkMode}}"
+		if docker("inspect", "--type", "container", "--format", fields, victim) != victim+" "+image+" exited 137 0 no none" {
+			t.Fatal("unexpected terminal container state")
+		}
+		if docker("rm", "-v", victim) != victim {
+			t.Fatal("unconfirmed owner removal")
+		}
+		removed = true
+	}
 	var notice launchNotice
-	if err := json.NewDecoder(io.LimitReader(stdout, 4096)).Decode(&notice); err != nil ||
-		notice.Launch.HostID != fixture.Host || notice.Launch.Target != fixture.target() || !notice.Scope.MatchesLaunchForTest(notice.Launch) ||
-		notice.Scope.WorkingDir != "/tmp/"+fixture.Scope.SessionID+"/workspace" {
-		t.Fatal("missing exact retained launch")
-	}
-	// An EOF or a disconnected Docker client is not evidence. Confirm
-	// terminal state for this private PID namespace and remove it before signing.
-	if docker("kill", "--signal=KILL", victim) != victim {
-		t.Fatal("unconfirmed kill")
-	}
-	waitErr := cmd.Wait()
-	joined = true
-	if waitErr == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 137 {
-		t.Fatal("owner did not exit on SIGKILL")
-	}
-	const fields = "{{.Id}} {{.Image}} {{.State.Status}} {{.State.ExitCode}} {{.RestartCount}} {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.NetworkMode}}"
-	if docker("inspect", "--type", "container", "--format", fields, victim) != victim+" "+image+" exited 137 0 no none" {
-		t.Fatal("unexpected terminal container state")
-	}
-	if docker("rm", "-v", victim) != victim {
-		t.Fatal("unconfirmed owner removal")
-	}
-	removed = true
+	killAtBarrier("victim", func(decoder *json.Decoder) bool {
+		return decoder.Decode(&notice) == nil && notice.Launch.HostID == fixture.Host &&
+			notice.Launch.Target == fixture.target() && notice.Scope.MatchesLaunchForTest(notice.Launch) &&
+			notice.Scope.WorkingDir == "/tmp/"+fixture.Scope.SessionID+"/workspace"
+	})
 	input.Fixture.Scope = notice.Scope
 	input.Fence = authz.OwnerFence{Target: notice.Launch.Target, AttemptID: notice.Launch.AttemptID, Binding: notice.Launch.Binding}
 	if freshHost {
@@ -196,7 +212,16 @@ func exerciseContainerLoss(t *testing.T, image, socket string, freshHost, loseWo
 	} else {
 		input.Signature = signFence(t, private, input.Fence)
 	}
-	replacement := create("recovery")
+	stage := "recovery"
+	if loseBoth {
+		input.CrashAt = scenario
+		killAtBarrier(stage, func(decoder *json.Decoder) bool {
+			var signal captureNotice
+			return decoder.Decode(&signal) == nil && signal.Checkpoint == fixture.target() && signal.Point == scenario
+		})
+		stage = "reconcile"
+	}
+	replacement := create(stage)
 	defer cleanup("rm", "-fv", replacement)
 	out, err := start(replacement).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "PASS" {

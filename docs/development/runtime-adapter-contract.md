@@ -253,6 +253,10 @@ The owner may retry an identical observation once within a shared five-second de
 
 The `lost-followup-worker` container case exits the synthetic supervisor after a renewal and before its adapter receives the terminal notification. Distinct replacement processes reconcile the committed observation and repeat the read. The fixture checks one native input and an unchanged invocation reservation. This qualifies reconciliation of a lost completion on a simulated host. It cannot continue a running native process across worker loss.
 
+The [combined loss cases](../../internal/runtime/codex/native_capture_loss_test.go) kill the entire destination container while the owner holds the verified terminal notification. The `before-commit` case stops before invoking the writer. Two reconciliation attempts return `pending`. The `after-commit` case stops after PostgreSQL commits but before the writer acknowledges the relay. Both attempts return `completed` through one transfer and one outcome. Neither case forwards the notification to the original worker.
+
+These cases retain PostgreSQL and the private workspace on the same simulated destination. The replacement removes the disposable native home before reconciling and verifies the workspace again. Loss of that workspace or database is outside this qualification.
+
 ### Lost native resume acknowledgement
 
 The [offline pipe adapter](../../internal/runtime/codex/offline_resume.go) can reconcile a lost `thread/resume` delivery when the process owner received a valid native response. The owner checks the pinned model, fixture provider, workspace, locked approvals, read-only sandbox, disabled network and idle thread. It sends a digest bound to the launch, request ID, native thread and ordered history over the separate private confirmation pipe. Only the trusted owner may write that pipe. The digest conveys no authority on its own.

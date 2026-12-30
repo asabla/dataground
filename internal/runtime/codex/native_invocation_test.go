@@ -34,7 +34,7 @@ type fixtureInvocation struct {
 	Effect persistence.EffectRecord
 }
 
-func (f supervisorFixture) claimRecovery(t *testing.T, ctx context.Context, url string) fixtureInvocation {
+func (f supervisorFixture) claimRecovery(t *testing.T, ctx context.Context, url string, workerLost bool) fixtureInvocation {
 	t.Helper()
 	pool, err := persistence.OpenPool(ctx, url)
 	if err != nil {
@@ -51,8 +51,8 @@ func (f supervisorFixture) claimRecovery(t *testing.T, ctx context.Context, url 
 	} else {
 		// The parent has verified the prior container or worker exited.
 		prior := f.Route.Source
-		if f.Invocation.Claim.ID != "" {
-			prior = f.Invocation.Claim.LeaseOwner
+		if workerLost {
+			prior = f.Host
 		}
 		result, err := pool.Exec(ctx, `UPDATE invocation_execution_operations SET lease_expires_at=clock_timestamp()-interval '1 second'
  WHERE isolation_domain_id=$1 AND lease_owner=$2 AND observed_state='running'`, scope.IsolationDomainID, prior)
@@ -61,7 +61,7 @@ func (f supervisorFixture) claimRecovery(t *testing.T, ctx context.Context, url 
 		}
 	}
 	leaseOwner := f.Host
-	if f.Invocation.Claim.ID != "" {
+	if workerLost {
 		leaseOwner = identity.New("worker")
 	}
 	claim, err := store.ClaimNext(ctx, persistence.OperationKindInvocation, leaseOwner, 3*time.Minute)
