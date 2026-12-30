@@ -18,11 +18,13 @@ import (
 )
 
 func TestOfflineInvocationFencesWorkerAtRelease(t *testing.T) {
-	t.Run("terminal receipt", func(t *testing.T) { exerciseInvocationRecovery(t, false) })
-	t.Run("expired lease", func(t *testing.T) { exerciseInvocationRecovery(t, true) })
+	t.Run("terminal receipt", func(t *testing.T) { exerciseInvocationRecovery(t, "terminal") })
+	t.Run("expired lease", func(t *testing.T) { exerciseInvocationRecovery(t, "expire") })
 }
 
-func exerciseInvocationRecovery(t *testing.T, expireDuringRenewal bool) {
+func TestOfflineFollowupTransfer(t *testing.T) { exerciseInvocationRecovery(t, "transfer") }
+
+func exerciseInvocationRecovery(t *testing.T, scenario string) {
 	t.Helper()
 	ctx := t.Context()
 	inv := newRuntimeQuestionFixtureWithProfile(t, ctx, true, nil, reconcile.CodexAppServerRuntimeProfileV1)
@@ -204,7 +206,11 @@ func exerciseInvocationRecovery(t *testing.T, expireDuringRenewal bool) {
 	if err := persistence.MigrateDownTo(ctx, db, 100); err == nil || !strings.Contains(err.Error(), "cannot discard offline invocation recovery history") {
 		t.Fatal("downgrade discarded worker history", err)
 	}
-	f.exerciseFollowup(t, db, newer, id, inv, revoked, grant, expireDuringRenewal)
+	if scenario == "transfer" {
+		f.exerciseTransfer(t, db, inv, route, id, newer, func() *persistence.OfflineCheckpointStore { return bind(route.Destination, replace(), inv.effect) })
+		return
+	}
+	f.exerciseFollowup(t, db, newer, id, inv, revoked, grant, scenario == "expire")
 }
 
 func invocationCheckpointFixture(t *testing.T, inv *runtimeQuestionFixture) *checkpointFixture {

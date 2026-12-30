@@ -2,7 +2,6 @@ package persistence
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -62,6 +61,7 @@ func (s *OfflineCheckpointStore) ReserveFollowup(ctx context.Context, t authz.Fo
 // retaining the submitted credential or prompt. Rechecks use value copies
 // so concurrent observations cannot change the original audit correlation.
 type activeFollowup struct {
+	reconciliation    bool
 	store             *OfflineCheckpointStore
 	target            authz.FollowupTarget
 	restore, recovery checkpointAttempt
@@ -108,7 +108,7 @@ func (f activeFollowup) recheck(ctx context.Context) (time.Time, error) {
 
 func (f activeFollowup) authorize(ctx context.Context, apply func(pgx.Tx, [32]byte) error) ([32]byte, time.Time, error) {
 	s := f.store
-	if err := s.decideFollowup(ctx, s.repo.pool, f.restore, f.target, authz.CheckpointEntry); err != nil {
+	if err := f.decide(ctx, s.repo.pool, authz.CheckpointEntry); err != nil {
 		return [32]byte{}, time.Time{}, err
 	}
 	binding, err := f.verify(ctx)
@@ -119,7 +119,7 @@ func (f activeFollowup) authorize(ctx context.Context, apply func(pgx.Tx, [32]by
 		if err := s.decide(ctx, tx, f.recovery, authz.CheckpointEffect); err != nil {
 			return err
 		}
-		if err := s.decideFollowup(ctx, tx, f.restore, f.target, authz.CheckpointEffect); err != nil {
+		if err := f.decide(ctx, tx, authz.CheckpointEffect); err != nil {
 			return err
 		}
 		return apply(tx, binding)
@@ -131,13 +131,18 @@ type followupAuditWriter interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
-func (s *OfflineCheckpointStore) decideFollowup(ctx context.Context, q followupAuditWriter, a checkpointAttempt, t authz.FollowupTarget, phase authz.CheckpointPhase) error {
-	policy := s.followup(ctx, a.target, t.TurnID)
-	outcome, descriptor := policy.Decide(ctx, a.actor, t, phase, a.route, a.localHost)
+func (f activeFollowup) decide(ctx context.Context, q followupAuditWriter, phase authz.CheckpointPhase) error {
+	a, t := f.restore, f.target
+	resolve, contract, decide := f.store.followup, authz.FollowupContract, (*authz.FollowupPolicy).Decide
+	if f.reconciliation {
+		resolve, contract, decide = f.store.reconcileFollowup, authz.FollowupReconciliationContract, (*authz.FollowupPolicy).DecideReconciliation
+	}
+	policy := resolve(ctx, a.target, t.TurnID)
+	outcome, descriptor := decide(policy, ctx, a.actor, t, phase, a.route, a.localHost)
 	_, err := q.Exec(ctx, `INSERT INTO offline_followup_decisions
         (isolation_domain_id,session_id,checkpoint_id,correlation_id,phase,turn_id,prompt_digest,contract,policy_set_id,policy_digest,outcome)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),$11)`,
-		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, t.TurnID, t.PromptDigest[:], authz.FollowupContract, descriptor.PolicySetID, descriptor.Digest, outcome)
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, t.TurnID, t.PromptDigest[:], contract, descriptor.PolicySetID, descriptor.Digest, outcome)
 	if err != nil {
 		return err
 	}
@@ -179,17 +184,40 @@ func (r *Repository) recordFollowup(ctx context.Context, t authz.CheckpointTarge
 	if ctx == nil || (status != "completed" && status != "interrupted" && status != "failed") {
 		return authz.ErrInvalid
 	}
-	result, err := r.pool.Exec(ctx, `INSERT INTO offline_followup_outcomes
-        (isolation_domain_id,session_id,checkpoint_id,correlation_id,status)
-        VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, t.IsolationDomainID, t.SessionID, t.CheckpointID, id, status)
-	if err != nil || result.RowsAffected() == 1 {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
 		return err
 	}
-	var recorded string
-	err = r.pool.QueryRow(ctx, `SELECT status FROM offline_followup_outcomes WHERE isolation_domain_id=$1
-        AND session_id=$2 AND checkpoint_id=$3 AND correlation_id=$4`, t.IsolationDomainID, t.SessionID, t.CheckpointID, id).Scan(&recorded)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && recorded != status) {
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM offline_followup_reservations
+        WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 AND correlation_id=$4
+        FOR UPDATE`, t.IsolationDomainID, t.SessionID, t.CheckpointID, id); err != nil {
+		return err
+	}
+	result, err := tx.Exec(ctx, `INSERT INTO offline_followup_outcomes
+        (isolation_domain_id,session_id,checkpoint_id,correlation_id,status)
+        SELECT $1,$2,$3,$4,$5 WHERE NOT EXISTS (
+            SELECT 1 FROM offline_followup_transfers
+            WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3)
+        AND NOT EXISTS (
+            SELECT 1 FROM offline_followup_observations
+            WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 AND status<>$5)
+        ON CONFLICT DO NOTHING`, t.IsolationDomainID, t.SessionID, t.CheckpointID, id, status)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() == 1 {
+		return tx.Commit(ctx)
+	}
+	var same bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM offline_followup_outcomes WHERE isolation_domain_id=$1
+        AND session_id=$2 AND checkpoint_id=$3 AND correlation_id=$4 AND status=$5 AND transfer_id IS NULL)`,
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, id, status).Scan(&same)
+	if err != nil {
+		return err
+	}
+	if !same {
 		return ErrCheckpointUnavailable
 	}
-	return err
+	return nil
 }

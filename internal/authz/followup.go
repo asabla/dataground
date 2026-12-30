@@ -12,6 +12,8 @@ import (
 	"github.com/asabla/dataground/internal/authn"
 )
 
+const FollowupReconciliationContract = "dataground.offline-followup-reconciliation/v1"
+
 const FollowupContract = "dataground.offline-followup/v1"
 
 // FollowupTarget is an operator-reviewed input. Reusing an otherwise valid
@@ -45,10 +47,19 @@ type FollowupPolicy struct {
 }
 
 func NewFollowupPolicy(target FollowupTarget, id string, source []byte) (*FollowupPolicy, error) {
+	return newFollowupPolicy(FollowupContract, target, id, source)
+}
+
+// A wildcard input grant cannot transfer responsibility for a lost worker.
+func NewFollowupReconciliationPolicy(target FollowupTarget, id string, source []byte) (*FollowupPolicy, error) {
+	return newFollowupPolicy(FollowupReconciliationContract, target, id, source)
+}
+
+func newFollowupPolicy(contract string, target FollowupTarget, id string, source []byte) (*FollowupPolicy, error) {
 	if !target.Valid() {
 		return nil, ErrInvalid
 	}
-	policy, err := newCheckpointPolicy(FollowupContract, target.CheckpointTarget, id, source)
+	policy, err := newCheckpointPolicy(contract, target.CheckpointTarget, id, source)
 	if err != nil {
 		return nil, err
 	}
@@ -56,10 +67,18 @@ func NewFollowupPolicy(target FollowupTarget, id string, source []byte) (*Follow
 }
 
 func (p *FollowupPolicy) Decide(ctx context.Context, actor authn.Principal, t FollowupTarget, phase CheckpointPhase, route HostRoute, host string) (Outcome, PolicyDescriptor) {
+	return p.decide(ctx, actor, t, phase, route, host, continueRecoveredSession)
+}
+
+func (p *FollowupPolicy) DecideReconciliation(ctx context.Context, actor authn.Principal, t FollowupTarget, phase CheckpointPhase, route HostRoute, host string) (Outcome, PolicyDescriptor) {
+	return p.decide(ctx, actor, t, phase, route, host, reconcileRecoveredTurn)
+}
+
+func (p *FollowupPolicy) decide(ctx context.Context, actor authn.Principal, t FollowupTarget, phase CheckpointPhase, route HostRoute, host string, action CheckpointAction) (Outcome, PolicyDescriptor) {
 	if p == nil || p.policy == nil || t != p.target || !t.Valid() {
 		return OutcomeUnavailable, PolicyDescriptor{}
 	}
-	return p.policy.decide(ctx, actor, t.CheckpointTarget, continueRecoveredSession, phase, route, host, cedar.RecordMap{
+	return p.policy.decide(ctx, actor, t.CheckpointTarget, action, phase, route, host, cedar.RecordMap{
 		"turnID": cedar.String(t.TurnID), "promptDigest": cedar.String("sha256:" + hex.EncodeToString(t.PromptDigest[:])),
 	})
 }

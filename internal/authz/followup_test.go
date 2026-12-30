@@ -32,6 +32,19 @@ func TestFollowupRequiresExactReviewedInputAndDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reconcile, err := NewFollowupReconciliationPolicy(target, "fixture", []byte("permit(principal,action,resource);"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := policy.DecideReconciliation(t.Context(), actor, target, CheckpointEffect, route, route.Destination); got != OutcomeUnavailable {
+		t.Fatal("input policy transferred a turn")
+	}
+	if got, _ := reconcile.Decide(t.Context(), actor, target, CheckpointEffect, route, route.Destination); got != OutcomeUnavailable {
+		t.Fatal("reconciliation authorized input")
+	}
+	if got, _ := reconcile.DecideReconciliation(t.Context(), actor, target, CheckpointEffect, route, route.Source); got != OutcomeDenied {
+		t.Fatal("transfer on source")
+	}
 	check := func(ctx context.Context, input FollowupTarget, host string, want Outcome) {
 		t.Helper()
 		got, _ := policy.Decide(ctx, actor, input, CheckpointEffect, route, host)

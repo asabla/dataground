@@ -22,18 +22,19 @@ type CurrentCheckpointPolicy func(context.Context, authz.CheckpointTarget) *auth
 // The operator supplies a separate high-entropy key outside PostgreSQL.
 // The envelope uses AES-256-GCM with a fresh library-generated nonce.
 type OfflineCheckpointStore struct {
-	followup    CurrentFollowupPolicy
-	worker      *checkpointWorker
-	route       authz.HostRoute
-	localHost   string
-	hostPolicy  CurrentCheckpointPolicy
-	ownerPolicy CurrentCheckpointPolicy
-	witnessKey  [32]byte
-	history     bool
-	repo        *Repository
-	auth        *authn.AuditedAuthenticator
-	policy      CurrentCheckpointPolicy
-	keys        checkpointKeys
+	followup          CurrentFollowupPolicy
+	reconcileFollowup CurrentFollowupPolicy
+	worker            *checkpointWorker
+	route             authz.HostRoute
+	localHost         string
+	hostPolicy        CurrentCheckpointPolicy
+	ownerPolicy       CurrentCheckpointPolicy
+	witnessKey        [32]byte
+	history           bool
+	repo              *Repository
+	auth              *authn.AuditedAuthenticator
+	policy            CurrentCheckpointPolicy
+	keys              checkpointKeys
 }
 
 func NewOfflineCheckpointStore(repo *Repository, authenticator authn.Authenticator, policy CurrentCheckpointPolicy, key [32]byte) (*OfflineCheckpointStore, error) {
