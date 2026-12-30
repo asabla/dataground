@@ -22,6 +22,8 @@ type OfflineProcessOwner struct {
 	mu       sync.Mutex
 	scope    OfflineScope
 	hostID   string
+	route    authz.HostRoute
+	observer *followupObserver
 	target   authz.CheckpointTarget
 	binding  [32]byte
 	start    func(context.Context) (execution.RuntimeSession, error)
@@ -48,6 +50,7 @@ func NewHostedProcessOwner(scope OfflineScope, id string, route authz.HostRoute,
 		return nil, err
 	}
 	owner.hostID = localHost
+	owner.route = route
 	return owner, nil
 }
 
@@ -173,6 +176,9 @@ func (o *OfflineProcessOwner) relayOffline(ctx context.Context, session executio
 		scanner := bufio.NewScanner(in)
 		scanner.Buffer(make([]byte, 64<<10), maxFrameBytes+1)
 		for scanner.Scan() {
+			if o.observer != nil {
+				o.observer.sent(scanner.Bytes())
+			}
 			if resumeID.Load() == 0 {
 				var request struct {
 					Method string
@@ -207,6 +213,9 @@ func (o *OfflineProcessOwner) relayOffline(ctx context.Context, session executio
 	_ = out.Close()
 	_ = session.Close()
 	workers.Wait()
+	if o.observer != nil {
+		o.observer.finish(o.ref)
+	}
 }
 
 // OfflinePipeLauncher belongs to one supervisor. The control exchange ends

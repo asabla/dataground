@@ -30,6 +30,7 @@ import (
 // The parent owns the replacement process. Each supervisor has its own Go
 // heap, database pool and credentials. The synthetic home is disposable.
 type supervisorFixture struct {
+	LoseWorker               bool
 	Invocation               fixtureInvocation
 	Route                    authz.HostRoute
 	Host                     string
@@ -177,7 +178,7 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = owner.Close() })
-		serveSupervisor(t, ctx, owner, childFor(mode), true)
+		serveSupervisor(t, ctx, owner, childFor(mode), "lost-launch")
 		if launched == nil {
 			t.Fatal("missing launch")
 		}
@@ -243,9 +244,18 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	}
 	owner, launched := launch("replace")
 	run("stale")
-	serveSupervisor(t, ctx, owner, childFor("observe"), false)
+	fault := ""
+	reads := 2
+	if fixture.LoseWorker {
+		if err := owner.WatchFollowup(fixture.followupTarget(t)); err != nil {
+			t.Fatal(err)
+		}
+		fault = "lost-worker"
+		reads = 1
+	}
+	serveSupervisor(t, ctx, owner, childFor("observe"), fault)
 	launched.input.mu.Lock()
-	valid := launched.input.initializations == 1 && launched.input.resumes == 1 && launched.input.threads == 0 && launched.input.turns == 1 && launched.input.loaded == 1 && launched.input.reads == 2
+	valid := launched.input.initializations == 1 && launched.input.resumes == 1 && launched.input.threads == 0 && launched.input.turns == 1 && launched.input.loaded == 1 && launched.input.reads == reads
 	launched.input.mu.Unlock()
 	if !valid {
 		t.Fatal("native input replay or duplicate resume")
@@ -254,6 +264,20 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	case <-launched.done:
 	default:
 		t.Fatal("native process still running")
+	}
+	if fixture.LoseWorker {
+		fixture.Invocation = fixture.claimRecovery(t, ctx, url)
+		run("pending")
+		observer, err := persistence.OpenPool(ctx, url)
+		if err != nil {
+			t.Fatal("owner pool unavailable")
+		}
+		defer observer.Close()
+		if err := owner.RecordFollowup(ctx, persistence.NewRepository(observer)); err != nil {
+			t.Fatal("missing owner evidence", err)
+		}
+		run("reconciled")
+		run("reconciled")
 	}
 	if got, err := os.ReadFile(path); err != nil || string(got) != "original" {
 		t.Fatal("workspace was not reconstructed")
@@ -336,6 +360,10 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	}
 	defer pool.Close()
 	vault := f.vault(t, pool, mode)
+	if mode == "pending" || mode == "reconciled" {
+		f.assertReconciliation(t, ctx, pool, vault, mode)
+		return
+	}
 	if nativeBinaryDigest(t, binary) != f.Scope.RuntimeDigest {
 		t.Fatal("runtime changed")
 	}
@@ -375,7 +403,17 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		response := os.NewFile(4, "response")
 		if mode == "observe" {
 			response = dropResumeReply(t, response, func() bool {
-				return f.Host == "" || f.waitForRenewal(ctx, pool)
+				if f.Host == "" {
+					return true
+				}
+				if !f.waitForRenewal(ctx, pool) {
+					return false
+				}
+				if f.LoseWorker {
+					// Drop the worker before its adapter can see the real terminal frame.
+					os.Exit(lostWorkerExit)
+				}
+				return true
 			})
 		}
 		launcher = codex.NewOfflinePipeLauncher(os.NewFile(3, "request"), response, os.NewFile(5, "exit"))
@@ -482,6 +520,13 @@ func (f supervisorFixture) vault(t *testing.T, pool *pgxpool.Pool, mode string) 
 		if err == nil && mode == "observe" {
 			store, err = store.WithFollowupPolicy(f.reviewFollowup(t))
 		}
+		if err == nil && (mode == "pending" || mode == "reconciled") {
+			policy, policyErr := authz.NewFollowupReconciliationPolicy(f.followupTarget(t), "reconcile", []byte(`permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"reconcileRecoveredTurn",resource);`))
+			if policyErr != nil {
+				t.Fatal(policyErr)
+			}
+			store, err = store.WithFollowupReconciliationPolicy(func(context.Context, authz.CheckpointTarget, string) *authz.FollowupPolicy { return policy })
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -570,7 +615,10 @@ func (l rejectLauncher) Take(context.Context, codex.OfflineLaunch) (codex.Offlin
 	return codex.OfflineTransport{}, nil
 }
 
-func serveSupervisor(t *testing.T, ctx context.Context, owner *codex.OfflineProcessOwner, cmd *exec.Cmd, loseReply bool) {
+const lostWorkerExit = 76
+
+func serveSupervisor(t *testing.T, ctx context.Context, owner *codex.OfflineProcessOwner, cmd *exec.Cmd, fault string) {
+	loseReply := fault == "lost-launch"
 	t.Helper()
 	pipe := func() (*os.File, *os.File) {
 		r, w, err := os.Pipe()
@@ -596,7 +644,14 @@ func serveSupervisor(t *testing.T, ctx context.Context, owner *codex.OfflineProc
 		_ = reply.Close()
 	}
 	err := owner.Serve(ctx, request, reply, exit)
-	if childErr := cmd.Wait(); childErr != nil {
+	childErr := cmd.Wait()
+	if fault == "lost-worker" {
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != lostWorkerExit {
+			t.Fatal("worker loss not injected", childErr, log.String())
+		}
+		return
+	}
+	if childErr != nil {
 		t.Fatal("supervisor failed", childErr, log.String())
 	}
 	if (loseReply && !errors.Is(err, codex.ErrStartupUnconfirmed)) || (!loseReply && err != nil) {

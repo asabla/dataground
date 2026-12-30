@@ -46,7 +46,11 @@ func (o *OfflineProcessOwner) confirmResume(frame []byte, id uint64) (resumeProo
 	if json.Unmarshal(msg.Result, &response) != nil || !response.valid(o.scope) {
 		return resumeProof{}, false
 	}
-	return resumeDigest(o.ref, id, response.Thread), true
+	proof := resumeDigest(o.ref, id, response.Thread)
+	if o.observer != nil {
+		o.observer.resumed(response.Thread, proof)
+	}
+	return proof, true
 }
 
 func (o *OfflineProcessOwner) forwardResponses(source io.Reader, out, control io.Writer, resumeID *atomic.Uint64) {
@@ -61,6 +65,9 @@ func (o *OfflineProcessOwner) forwardResponses(source io.Reader, out, control io
 				}
 				confirmed = true
 			}
+		}
+		if o.observer != nil {
+			o.observer.received(scanner.Bytes())
 		}
 		frame := append(scanner.Bytes(), '\n')
 		if n, err := out.Write(frame); err != nil || n != len(frame) {
