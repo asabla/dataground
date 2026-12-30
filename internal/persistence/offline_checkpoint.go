@@ -22,13 +22,13 @@ type CurrentCheckpointPolicy func(context.Context, authz.CheckpointTarget) *auth
 // The operator supplies a separate high-entropy key outside PostgreSQL.
 // The envelope uses AES-256-GCM with a fresh library-generated nonce.
 type OfflineCheckpointStore struct {
-	ownerPolicy  CurrentCheckpointPolicy
-	ownerStopped OwnerStopped
-	history      bool
-	repo         *Repository
-	auth         *authn.AuditedAuthenticator
-	policy       CurrentCheckpointPolicy
-	keys         checkpointKeys
+	ownerPolicy CurrentCheckpointPolicy
+	witnessKey  [32]byte
+	history     bool
+	repo        *Repository
+	auth        *authn.AuditedAuthenticator
+	policy      CurrentCheckpointPolicy
+	keys        checkpointKeys
 }
 
 func NewOfflineCheckpointStore(repo *Repository, authenticator authn.Authenticator, policy CurrentCheckpointPolicy, key [32]byte) (*OfflineCheckpointStore, error) {
@@ -114,38 +114,18 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 		if isCheckpointSave(a.action) {
 			_, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('offline-checkpoint:' || $1,0))`, t.IsolationDomainID)
 		} else {
-			_, err = tx.Exec(ctx, `SELECT 1 FROM offline_checkpoints WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3 FOR UPDATE`, t.IsolationDomainID, t.SessionID, t.CheckpointID)
+			err = lockCheckpoint(ctx, tx, t)
 		}
 		if err != nil {
 			return err
 		}
 	}
-	resolve := s.policy
-	if a.action == authz.ReplaceOfflineOwner {
-		resolve = s.ownerPolicy
+	result := s.decide(ctx, tx, a, phase)
+	if result == nil && apply != nil {
+		result = apply(tx)
 	}
-	policy := resolve(ctx, t)
-	outcome, descriptor := policy.Decide(ctx, a.actor, t, a.action, phase)
-	_, err = tx.Exec(ctx, `INSERT INTO offline_checkpoint_decisions
-		(isolation_domain_id,session_id,checkpoint_id,correlation_id,phase,action,actor_id,actor_kind,policy_contract,policy_set_id,policy_digest,outcome)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),$12)`,
-		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, a.action, a.actor.ID(), a.actor.Kind(), a.action.Contract(), descriptor.PolicySetID, descriptor.Digest, outcome)
-	if err != nil {
-		return err
-	}
-	var result error
-	switch outcome {
-	case authz.OutcomeAllowed:
-		if apply != nil {
-			result = apply(tx)
-			if result != nil && !errors.Is(result, ErrCheckpointUnavailable) {
-				return result
-			}
-		}
-	case authz.OutcomeDenied:
-		result = authz.ErrDenied
-	default:
-		result = authz.ErrUnavailable
+	if result != nil && !errors.Is(result, ErrCheckpointUnavailable) && !errors.Is(result, authz.ErrDenied) && !errors.Is(result, authz.ErrUnavailable) {
+		return result
 	}
 	// Do not release an in-flight read whose lifetime elapsed while the
 	// envelope was being checked or the receipt was being written.
@@ -164,6 +144,31 @@ func (s *OfflineCheckpointStore) authorize(ctx context.Context, a checkpointAtte
 		return err
 	}
 	return result
+}
+
+func (s *OfflineCheckpointStore) decide(ctx context.Context, tx pgx.Tx, a checkpointAttempt, phase authz.CheckpointPhase) error {
+	t := a.target
+	resolve := s.policy
+	if a.action == authz.ReplaceOfflineOwner {
+		resolve = s.ownerPolicy
+	}
+	policy := resolve(ctx, t)
+	outcome, descriptor := policy.Decide(ctx, a.actor, t, a.action, phase)
+	_, err := tx.Exec(ctx, `INSERT INTO offline_checkpoint_decisions
+		(isolation_domain_id,session_id,checkpoint_id,correlation_id,phase,action,actor_id,actor_kind,policy_contract,policy_set_id,policy_digest,outcome)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),$12)`,
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, a.action, a.actor.ID(), a.actor.Kind(), a.action.Contract(), descriptor.PolicySetID, descriptor.Digest, outcome)
+	if err != nil {
+		return err
+	}
+	switch outcome {
+	case authz.OutcomeAllowed:
+		return nil
+	case authz.OutcomeDenied:
+		return authz.ErrDenied
+	default:
+		return authz.ErrUnavailable
+	}
 }
 
 func (a checkpointAttempt) associatedData(binding [32]byte) ([]byte, error) {
