@@ -22,6 +22,9 @@ type CurrentCheckpointPolicy func(context.Context, authz.CheckpointTarget) *auth
 // The operator supplies a separate high-entropy key outside PostgreSQL.
 // The envelope uses AES-256-GCM with a fresh library-generated nonce.
 type OfflineCheckpointStore struct {
+	route       authz.HostRoute
+	localHost   string
+	hostPolicy  CurrentCheckpointPolicy
 	ownerPolicy CurrentCheckpointPolicy
 	witnessKey  [32]byte
 	history     bool
@@ -66,7 +69,26 @@ func (s *OfflineCheckpointStore) NativeHistoryEnabled() bool {
 	return s != nil && s.history
 }
 
+// WithHostRecovery selects a separate v4 envelope. The caller must pin
+// placement and the local host incarnation independently of the checkpoint.
+func (s OfflineCheckpointStore) WithHostRecovery(route authz.HostRoute, localHost string, policy CurrentCheckpointPolicy) (*OfflineCheckpointStore, error) {
+	if !route.Valid() || (localHost != route.Source && localHost != route.Destination) || policy == nil {
+		return nil, authz.ErrInvalid
+	}
+	s.route, s.localHost, s.hostPolicy = route, localHost, policy
+	s.history = true
+	return &s, nil
+}
+
+func (s *OfflineCheckpointStore) hosted() bool { return s != nil && s.localHost != "" }
+func (s *OfflineCheckpointStore) destination() bool {
+	return s.hosted() && s.localHost == s.route.Destination
+}
+
 func (s *OfflineCheckpointStore) restoreAction() authz.CheckpointAction {
+	if s.hosted() {
+		return authz.RestoreHostedCheckpoint
+	}
 	if s.NativeHistoryEnabled() {
 		return authz.RestoreHistoryCheckpoint
 	}
@@ -74,6 +96,8 @@ func (s *OfflineCheckpointStore) restoreAction() authz.CheckpointAction {
 }
 
 type checkpointAttempt struct {
+	route       authz.HostRoute
+	localHost   string
 	target      authz.CheckpointTarget
 	action      authz.CheckpointAction
 	actor       authn.Principal
@@ -85,6 +109,9 @@ func (s *OfflineCheckpointStore) enter(ctx context.Context, target authz.Checkpo
 		return checkpointAttempt{}, authz.ErrInvalid
 	}
 	attempt := checkpointAttempt{target: target, action: action, correlation: identity.New("cor")}
+	if action.Contract() == authz.HostedCheckpointContract || action.Contract() == authz.HostRecoveryContract {
+		attempt.route, attempt.localHost = s.route, s.localHost
+	}
 	scoped, err := authn.WithAuthenticationAttemptScope(ctx, authn.AuthenticationAttemptScope{IsolationDomainID: target.IsolationDomainID, CorrelationID: attempt.correlation})
 	if err != nil {
 		return checkpointAttempt{}, err
@@ -152,12 +179,15 @@ func (s *OfflineCheckpointStore) decide(ctx context.Context, tx pgx.Tx, a checkp
 	if a.action == authz.ReplaceOfflineOwner {
 		resolve = s.ownerPolicy
 	}
+	if a.action == authz.RecoverHostedCheckpoint {
+		resolve = s.hostPolicy
+	}
 	policy := resolve(ctx, t)
-	outcome, descriptor := policy.Decide(ctx, a.actor, t, a.action, phase)
+	outcome, descriptor := policy.DecideOnHost(ctx, a.actor, t, a.action, phase, a.route, a.localHost)
 	_, err := tx.Exec(ctx, `INSERT INTO offline_checkpoint_decisions
-		(isolation_domain_id,session_id,checkpoint_id,correlation_id,phase,action,actor_id,actor_kind,policy_contract,policy_set_id,policy_digest,outcome)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),$12)`,
-		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, a.action, a.actor.ID(), a.actor.Kind(), a.action.Contract(), descriptor.PolicySetID, descriptor.Digest, outcome)
+		(isolation_domain_id,session_id,checkpoint_id,correlation_id,phase,action,actor_id,actor_kind,policy_contract,policy_set_id,policy_digest,outcome,source_host,destination_host,local_host)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),$12,nullif($13,''),nullif($14,''),nullif($15,''))`,
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, a.correlation, phase, a.action, a.actor.ID(), a.actor.Kind(), a.action.Contract(), descriptor.PolicySetID, descriptor.Digest, outcome, a.route.Source, a.route.Destination, a.localHost)
 	if err != nil {
 		return err
 	}
@@ -175,11 +205,18 @@ func (a checkpointAttempt) associatedData(binding [32]byte) ([]byte, error) {
 	if binding == ([32]byte{}) {
 		return nil, authz.ErrInvalid
 	}
+	// Keep the v1-v3 encoding stable. Both hosts must authenticate the
+	// same route, even when they share the checkpoint key.
+	var route *authz.HostRoute
+	if a.action.Contract() == authz.HostedCheckpointContract {
+		route = &a.route
+	}
 	return json.Marshal(struct {
 		Version string
 		Target  authz.CheckpointTarget
 		Binding [32]byte
-	}{a.action.Contract(), a.target, binding})
+		Route   *authz.HostRoute `json:",omitempty"`
+	}{a.action.Contract(), a.target, binding, route})
 }
 
 // Save takes ownership of the private buffer returned by prepare. A lost
@@ -192,7 +229,9 @@ func (s *OfflineCheckpointStore) Save(ctx context.Context, target authz.Checkpoi
 // archive. One authenticated write makes their lifetimes indivisible.
 func (s *OfflineCheckpointStore) SaveWorkspaceCheckpoint(ctx context.Context, target authz.CheckpointTarget, credential []byte, prepare func(context.Context) ([32]byte, []byte, error)) error {
 	action := authz.SaveWorkspaceCheckpoint
-	if s.NativeHistoryEnabled() {
+	if s.hosted() {
+		action = authz.SaveHostedCheckpoint
+	} else if s.NativeHistoryEnabled() {
 		action = authz.SaveHistoryCheckpoint
 	}
 	return s.save(ctx, target, credential, action, prepare)
@@ -212,7 +251,7 @@ func (s *OfflineCheckpointStore) save(ctx context.Context, target authz.Checkpoi
 		return err
 	}
 	limit := 4096
-	if action == authz.SaveWorkspaceCheckpoint || action == authz.SaveHistoryCheckpoint {
+	if action == authz.SaveWorkspaceCheckpoint || action == authz.SaveHistoryCheckpoint || action == authz.SaveHostedCheckpoint {
 		limit = workspace.MaximumCheckpointBytes
 	}
 	if len(plain) == 0 || len(plain) > limit {
@@ -240,6 +279,9 @@ func (s *OfflineCheckpointStore) ConsumeWorkspaceCheckpoint(ctx context.Context,
 }
 
 func (s *OfflineCheckpointStore) consume(ctx context.Context, target authz.CheckpointTarget, credential []byte, action authz.CheckpointAction, verify func(context.Context) ([32]byte, error), staged bool) ([]byte, string, error) {
+	if action == authz.RestoreHostedCheckpoint && (!staged || s.destination()) {
+		return nil, "", ErrCheckpointUnavailable
+	}
 	if verify == nil {
 		return nil, "", authz.ErrInvalid
 	}
@@ -262,10 +304,14 @@ func (s *OfflineCheckpointStore) consume(ctx context.Context, target authz.Check
 		if err != nil {
 			return err
 		}
+		var hostBinding, witness []byte
+		if action == authz.RestoreHostedCheckpoint {
+			hostBinding, witness = binding[:], attempt.route.WitnessKey[:]
+		}
 		result, err := tx.Exec(ctx, `INSERT INTO offline_checkpoint_consumptions
-		(isolation_domain_id,session_id,checkpoint_id,correlation_id,staged_startup)
-		VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
-			target.IsolationDomainID, target.SessionID, target.CheckpointID, attempt.correlation, staged)
+		(isolation_domain_id,session_id,checkpoint_id,correlation_id,staged_startup,host_binding,host_witness)
+		VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+			target.IsolationDomainID, target.SessionID, target.CheckpointID, attempt.correlation, staged, hostBinding, witness)
 		if err != nil {
 			return err
 		}

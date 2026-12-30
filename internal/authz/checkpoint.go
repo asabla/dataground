@@ -16,6 +16,9 @@ const WorkspaceCheckpointContract = "dataground.offline-checkpoint/v2"
 
 const HistoryCheckpointContract = "dataground.offline-checkpoint/v3"
 
+const HostedCheckpointContract = "dataground.offline-checkpoint/v4"
+const HostRecoveryContract = "dataground.offline-host-recovery/v1"
+
 const OwnerRecoveryContract = "dataground.offline-owner-recovery/v1"
 
 const CheckpointPurgeContract = "dataground.offline-checkpoint-purge/v1"
@@ -23,6 +26,9 @@ const CheckpointPurgeContract = "dataground.offline-checkpoint-purge/v1"
 type CheckpointAction string
 
 const (
+	SaveHostedCheckpoint       CheckpointAction = "saveHostedCheckpoint"
+	RestoreHostedCheckpoint    CheckpointAction = "restoreHostedCheckpoint"
+	RecoverHostedCheckpoint    CheckpointAction = "recoverHostedCheckpoint"
 	PurgeExpiredCheckpoint     CheckpointAction = "purgeExpiredCheckpoint"
 	ReplaceOfflineOwner        CheckpointAction = "replaceOfflineOwner"
 	SaveHistoryCheckpoint      CheckpointAction = "saveHistoryCheckpoint"
@@ -35,6 +41,10 @@ const (
 
 func (a CheckpointAction) Contract() string {
 	switch a {
+	case SaveHostedCheckpoint, RestoreHostedCheckpoint:
+		return HostedCheckpointContract
+	case RecoverHostedCheckpoint:
+		return HostRecoveryContract
 	case PurgeExpiredCheckpoint:
 		return CheckpointPurgeContract
 	case ReplaceOfflineOwner:
@@ -80,9 +90,17 @@ func NewWorkspaceCheckpointPolicy(target CheckpointTarget, id string, source []b
 	return newCheckpointPolicy(WorkspaceCheckpointContract, target, id, source)
 }
 
-// NewHistoryCheckpointPolicy is the only policy that can retain native transcripts.
+// NewHistoryCheckpointPolicy authorizes v3 history on the original host.
 func NewHistoryCheckpointPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
 	return newCheckpointPolicy(HistoryCheckpointContract, target, id, source)
+}
+
+func NewHostedCheckpointPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
+	return newCheckpointPolicy(HostedCheckpointContract, target, id, source)
+}
+
+func NewHostRecoveryPolicy(target CheckpointTarget, id string, source []byte) (*CheckpointPolicy, error) {
+	return newCheckpointPolicy(HostRecoveryContract, target, id, source)
 }
 
 // Owner replacement requires an independent grant even for the original actor.
@@ -117,6 +135,10 @@ const (
 )
 
 func (p *CheckpointPolicy) Decide(ctx context.Context, actor authn.Principal, target CheckpointTarget, action CheckpointAction, phase CheckpointPhase) (Outcome, PolicyDescriptor) {
+	return p.DecideOnHost(ctx, actor, target, action, phase, HostRoute{}, "")
+}
+
+func (p *CheckpointPolicy) DecideOnHost(ctx context.Context, actor authn.Principal, target CheckpointTarget, action CheckpointAction, phase CheckpointPhase, route HostRoute, host string) (Outcome, PolicyDescriptor) {
 	if p == nil || p.policies == nil || p.target != target || ctx == nil || ctx.Err() != nil ||
 		action.Contract() != p.contract || (phase != CheckpointEntry && phase != CheckpointEffect) {
 		return OutcomeUnavailable, PolicyDescriptor{}
@@ -125,14 +147,24 @@ func (p *CheckpointPolicy) Decide(ctx context.Context, actor authn.Principal, ta
 		return OutcomeDenied, p.descriptor
 	}
 	kind, _ := cedarPrincipalType(actor.Kind())
+	fields := cedar.RecordMap{
+		"isolationDomainID": cedar.String(target.IsolationDomainID),
+		"sessionID":         cedar.String(target.SessionID), "phase": cedar.String(phase),
+	}
+	if p.contract == HostedCheckpointContract || p.contract == HostRecoveryContract {
+		if !route.Valid() || (host != route.Source && host != route.Destination) ||
+			(action == RecoverHostedCheckpoint && host != route.Destination) || (action == SaveHostedCheckpoint && host != route.Source) {
+			return OutcomeDenied, p.descriptor
+		}
+		fields["hostID"] = cedar.String(host)
+		fields["sourceHostID"] = cedar.String(route.Source)
+		fields["destinationHostID"] = cedar.String(route.Destination)
+	}
 	result, diagnostic := cedar.Authorize(p.policies, nil, cedar.Request{
 		Principal: cedar.NewEntityUID(cedar.EntityType(kind), cedar.String(actor.ID())),
 		Action:    cedar.NewEntityUID(actionEntityType, cedar.String(action)),
 		Resource:  cedar.NewEntityUID("DataGround::SessionCheckpoint", cedar.String(target.CheckpointID)),
-		Context: cedar.NewRecord(cedar.RecordMap{
-			"isolationDomainID": cedar.String(target.IsolationDomainID),
-			"sessionID":         cedar.String(target.SessionID), "phase": cedar.String(phase),
-		}),
+		Context:   cedar.NewRecord(fields),
 	})
 	if ctx.Err() != nil || len(diagnostic.Errors) != 0 {
 		return OutcomeUnavailable, p.descriptor

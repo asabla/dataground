@@ -49,6 +49,15 @@ func (s *OfflineCheckpointStore) startup(ctx context.Context, t authz.Checkpoint
 	if err != nil {
 		return "", nil, err
 	}
+	// Archive release, read-back and final attachment each require current
+	// destination authority. A prior recovery grant cannot authorize a retry.
+	var recovery checkpointAttempt
+	if s.destination() {
+		recovery, err = s.enterRecovery(ctx, attempt, credential)
+		if err != nil {
+			return "", nil, err
+		}
+	}
 	binding, err := verify(ctx)
 	if err != nil {
 		return "", nil, err
@@ -60,6 +69,11 @@ func (s *OfflineCheckpointStore) startup(ctx context.Context, t authz.Checkpoint
 	var id string
 	var metadata []byte
 	err = s.authorize(ctx, attempt, authz.CheckpointEffect, func(tx pgx.Tx) error {
+		if s.destination() {
+			if err := s.decide(ctx, tx, recovery, authz.CheckpointEffect); err != nil {
+				return err
+			}
+		}
 		if err := pendingOwner(ctx, tx, attempt, &id); err != nil {
 			return err
 		}
@@ -109,8 +123,10 @@ func pendingOwner(ctx context.Context, tx pgx.Tx, attempt checkpointAttempt, id 
             WHERE (f.checkpoint_id IS NULL OR r.correlation_id IS NOT NULL)
               AND c.isolation_domain_id=$1 AND c.session_id=$2 AND c.checkpoint_id=$3
               AND c.staged_startup AND a.checkpoint_id IS NULL
-              AND d.actor_id=$4 AND d.actor_kind=$5 AND d.outcome='allowed' AND d.action=$6`,
-		t.IsolationDomainID, t.SessionID, t.CheckpointID, attempt.actor.ID(), attempt.actor.Kind(), attempt.action).Scan(id)
+              AND d.actor_id=$4 AND d.actor_kind=$5 AND d.outcome='allowed' AND d.action=$6
+              AND (d.source_host IS NULL OR (d.source_host=$7 AND d.destination_host=$8
+                  AND $9=CASE WHEN r.correlation_id IS NULL THEN d.source_host ELSE d.destination_host END))`,
+		t.IsolationDomainID, t.SessionID, t.CheckpointID, attempt.actor.ID(), attempt.actor.Kind(), attempt.action, attempt.route.Source, attempt.route.Destination, attempt.localHost).Scan(id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrCheckpointUnavailable
 	}
