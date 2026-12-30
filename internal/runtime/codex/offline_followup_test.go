@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/asabla/dataground/internal/authz"
@@ -92,13 +93,16 @@ func TestOfflineFollowupRequiresTerminalEvidence(t *testing.T) {
 			run, cancel := context.WithCancel(ctx)
 			defer cancel()
 			var recorded []string
-			probe := &followupProbe{permit: dgruntime.FollowupPermit{Deadline: time.Now().Add(time.Minute), Record: func(record context.Context, status string) error {
-				recorded = append(recorded, status)
-				if tc.name == "receipt loss" {
-					return lostReceipt
-				}
-				return record.Err()
-			}}}
+			probe := &followupProbe{permit: dgruntime.FollowupPermit{Deadline: time.Now().Add(time.Minute),
+				Renew: func(context.Context) (time.Time, error) { return time.Now().Add(time.Minute), nil },
+				Check: func(ctx context.Context) error { return ctx.Err() },
+				Record: func(record context.Context, status string) error {
+					recorded = append(recorded, status)
+					if tc.name == "receipt loss" {
+						return lostReceipt
+					}
+					return record.Err()
+				}}}
 			if tc.name == "expired" {
 				probe.permit.Deadline = time.Now().Add(-time.Second)
 			}
@@ -189,5 +193,104 @@ func TestOfflineFollowupArchiveCannotResume(t *testing.T) {
 		if _, err := parseContinuation(data); !errors.Is(err, ErrCheckpoint) {
 			t.Fatal("resumable terminal archive", err)
 		}
+	}
+}
+
+func TestOfflineFollowupSupervision(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		elapsed      time.Duration
+		want         error
+	}{
+		{"extended", "completed", 8 * time.Second, nil},
+		{"revoked", "interrupted", time.Second, authz.ErrDenied},
+		{"late completion", "completed", time.Second, authz.ErrDenied},
+		{"expired reply", "interrupted", time.Second, context.DeadlineExceeded},
+		{"stalled", "interrupted", 2 * time.Second, context.DeadlineExceeded},
+		{"no terminal", "", time.Second, authz.ErrDenied},
+		{"final denial", "completed", 0, authz.ErrDenied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				var renewals, checks int
+				var receipts []string
+				release := make(chan struct{})
+				probe := &followupProbe{permit: dgruntime.FollowupPermit{
+					Deadline: start.Add(2 * time.Second),
+					Renew: func(ctx context.Context) (time.Time, error) {
+						renewals++
+						switch tc.name {
+						case "stalled":
+							// Even a callback ignoring cancellation cannot revive this turn.
+							<-release
+							return time.Now().Add(time.Minute), nil
+						case "expired reply":
+							return time.Now(), nil
+						case "extended":
+							return time.Now().Add(30 * time.Second), ctx.Err()
+						default:
+							return time.Time{}, authz.ErrDenied
+						}
+					},
+					Check: func(ctx context.Context) error {
+						checks++
+						if tc.name == "final denial" {
+							return authz.ErrDenied
+						}
+						return ctx.Err()
+					},
+					Record: func(ctx context.Context, status string) error {
+						receipts = append(receipts, status)
+						return ctx.Err()
+					},
+				}}
+				s, client, wire := followupFixture(probe, false)
+				defer s.Close()
+				turn, err := s.StartFollowup(t.Context(), identity.New("trn"), "synthetic", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				time.Sleep(tc.elapsed)
+				synctest.Wait()
+				interrupted := tc.want != nil && tc.name != "final denial"
+				select {
+				case <-wire.interrupted:
+					if !interrupted {
+						t.Fatal("unexpected interrupt")
+					}
+				default:
+					if interrupted {
+						t.Fatal("still running without authority")
+					}
+				}
+				close(release)
+				if tc.status != "" {
+					client.handleNotification(wireMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"thread","turn":{"id":"turn","status":"` + tc.status + `"}}`)})
+				}
+				result := turn.Wait(t.Context())
+				if !errors.Is(result, tc.want) || errors.Is(result, dgruntime.ErrTurnInterrupted) != (tc.status == "interrupted") {
+					t.Fatal("wrong observed outcome", result)
+				}
+				synctest.Wait()
+				if tc.status == "" {
+					if len(receipts) != 0 || !errors.Is(result, context.DeadlineExceeded) {
+						t.Fatal("inferred outcome", receipts, result)
+					}
+				} else if !slices.Equal(receipts, []string{tc.status}) {
+					t.Fatal("wrong receipt", receipts)
+				}
+				if s.recovered.completed.Load() != (tc.want == nil) {
+					t.Fatal("wrong archive authority")
+				}
+				if interrupted && (renewals != 1 || checks != 0) || !interrupted && checks != 1 {
+					t.Fatal("wrong authority checks", renewals, checks)
+				}
+				if tc.name == "extended" && renewals != 2 {
+					t.Fatal("did not supervise beyond original expiry", renewals)
+				}
+			})
+		})
 	}
 }

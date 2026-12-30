@@ -233,9 +233,11 @@ The append-only `offline_followup_outcomes` table accepts a confirmed completion
 
 On a worker-bound attachment, use `OfflineSession.StartFollowup` with the reviewed turn ID, exact text and current credential. Ordinary `StartTurn` and direct vault restore are disabled. The session binds the request to its attached launch, rechecks the workspace and sends at most one locked, read-only input. The returned turn exposes no steering or approval authority. Keep the start context alive through execution. Cancelling an individual `Wait` only abandons that wait.
 
-When the start context ends or the permit expires, the adapter requests interruption and waits briefly for a terminal frame. An interrupt acknowledgement alone leaves the outcome unknown. A successful `Wait` requires durable confirmation of native completion. Only then can `Checkpoint` produce a hosted, archive-only save under the rotated key. The archive has no resumable thread handle. A failed receipt write, lost start response, interruption or native failure leaves no next checkpoint.
+After the native start reply, the adapter waits up to five seconds between checks and schedules an earlier check when the deadline is near. The start reply and each authorization call have a five-second timeout capped by the current permit and caller deadlines. A successful renewal supplies the next deadline. Revocation is observed at reauthorization. A missing reply, denied renewal, cancellation or expiry stops local supervision. If the turn has started, the adapter requests interruption and waits up to two seconds for confirmation. A late renewal cannot restart the turn.
 
-The pinned offline container fixture exercises a completed follow-up after simulated host loss. Scripted frames exercise interruption, lost acknowledgements and persistence failure. This does not qualify live cancellation, active lease renewal or production session continuation.
+An interrupt acknowledgement alone leaves the outcome unknown. A late completion after authority loss can still produce a historical receipt. Successful `Wait` requires native completion, a final authorization check without renewal, and a durable receipt. Only then can `Checkpoint` produce a hosted, archive-only save under the rotated key. The archive has no resumable thread handle.
+
+The pinned offline container fixture delays delivery of the genuine terminal notification until PostgreSQL confirms a renewal after simulated host loss. Scripted frames and a simulated clock exercise active interruption, delayed replies, final denial and persistence failure. This does not qualify live cancellation, production lease supervision or public session continuation.
 
 ### Lost native resume acknowledgement
 

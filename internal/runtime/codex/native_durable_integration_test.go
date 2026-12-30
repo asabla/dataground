@@ -374,7 +374,9 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if mode == "restore" || mode == "replace" || mode == "observe" {
 		response := os.NewFile(4, "response")
 		if mode == "observe" {
-			response = dropResumeReply(t, response)
+			response = dropResumeReply(t, response, func() bool {
+				return f.Host == "" || f.waitForRenewal(ctx, pool)
+			})
 		}
 		launcher = codex.NewOfflinePipeLauncher(os.NewFile(3, "request"), response, os.NewFile(5, "exit"))
 	}
@@ -604,7 +606,7 @@ func serveSupervisor(t *testing.T, ctx context.Context, owner *codex.OfflineProc
 
 // Lose exactly the supervisor's copy after the independent owner has received
 // the real response. Preserve all notifications and subsequent read replies.
-func dropResumeReply(t *testing.T, source *os.File) *os.File {
+func dropResumeReply(t *testing.T, source *os.File, releaseCompletion func() bool) *os.File {
 	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -628,6 +630,10 @@ func dropResumeReply(t *testing.T, source *os.File) *os.File {
 					dropped = true
 					continue
 				}
+			}
+			var frame struct{ Method string }
+			if json.Unmarshal(scanner.Bytes(), &frame) == nil && frame.Method == "turn/completed" && !releaseCompletion() {
+				return
 			}
 			if _, err := w.Write(append(scanner.Bytes(), '\n')); err != nil {
 				return
