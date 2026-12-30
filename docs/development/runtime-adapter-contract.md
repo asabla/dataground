@@ -219,7 +219,7 @@ Schema 101 lets the [synthetic recovery worker](../../internal/reconcile/invocat
 
 The supervisor checks the original actor, the current audited Cedar `run` decision for the read-only request and runtime readiness at entry and effect. The checkpoint transaction pins the effective policy digest and the `dataground_session_fixture` inference grant alongside the usual checkpoint permissions. Before release it locks the outstanding turn reservation and operation, verifies the effect, records the worker fencing token and checks expiry against database time. A stale claim rolls back the release. The append-only receipts in `offline_invocation_recovery` prevent a second checkpoint for the same attempt and block downgrade while evidence remains.
 
-The [fresh-host fixture](../../internal/runtime/codex/native_invocation_test.go) supplies a published revision and deterministic admission. It simulates lease expiry after container removal and checks the pinned binary for readiness. The next explicit fixture turn and rotated save are separate from the invocation. Recovery leaves the original turn reserved and its outcome ambiguous. It cannot infer completion, replay the invocation or grant a subsequent turn. The ordinary worker retains its existing handling of ambiguous attempts. No default, public or live governed resume path is enabled.
+The [fresh-host fixture](../../internal/runtime/codex/native_invocation_test.go) supplies a published revision and deterministic admission. It simulates lease expiry after container removal and checks the pinned binary for readiness. The next fixture turn needs its own grant and the rotated save needs separate save authority. Recovery leaves the original turn reserved and its outcome ambiguous. It cannot infer completion, replay the invocation or grant a subsequent turn. The ordinary worker retains its existing handling of ambiguous attempts. No default, public or live governed resume path is enabled.
 
 ### Authorizing a synthetic follow-up
 
@@ -228,6 +228,12 @@ Schema 102 adds one optional follow-up reservation per recovered attachment. Con
 `ReserveFollowup` checks entry and effect authority, including current restore and recovery grants, runtime policy, readiness and fixture inference permission. The operation must still be running with the original reserved attempt. The caller needs the same lease and actor that attached to the recovered launch, the same route, and a verified workspace binding. The permit expires at the earliest lease, operation, grant or checkpoint deadline. Losing the commit reply leaves the turn unavailable for retry.
 
 The append-only `offline_followup_outcomes` table accepts a confirmed completion, interruption or failure. An exact repeated observation is safe. A conflicting observation fails. A reservation without a terminal receipt is ambiguous and cannot be reissued. Neither reservation nor observation changes the original invocation outcome.
+
+On a worker-bound attachment, use `OfflineSession.StartFollowup` with the reviewed turn ID, exact text and current credential. Ordinary `StartTurn` and direct vault restore are disabled. The session binds the request to its attached launch, rechecks the workspace and sends at most one locked, read-only input. The returned turn exposes no steering or approval authority. Keep the start context alive through execution. Cancelling an individual `Wait` only abandons that wait.
+
+When the start context ends or the permit expires, the adapter requests interruption and waits briefly for a terminal frame. An interrupt acknowledgement alone leaves the outcome unknown. A successful `Wait` requires durable confirmation of native completion. Only then can `Checkpoint` produce a hosted, archive-only save under the rotated key. The archive has no resumable thread handle. A failed receipt write, lost start response, interruption or native failure leaves no next checkpoint.
+
+The pinned offline container fixture exercises a completed follow-up after simulated host loss. Scripted frames exercise interruption, lost acknowledgements and persistence failure. This does not qualify live cancellation, active lease renewal or production session continuation.
 
 ### Lost native resume acknowledgement
 

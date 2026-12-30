@@ -3,13 +3,17 @@ package codex_test
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/asabla/dataground/internal/authz"
 	"github.com/asabla/dataground/internal/identity"
 	"github.com/asabla/dataground/internal/persistence"
 	"github.com/asabla/dataground/internal/reconcile"
+	dgruntime "github.com/asabla/dataground/internal/runtime"
+	"github.com/asabla/dataground/internal/runtime/codex"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -141,5 +145,53 @@ func (s fixtureAdmissionStore) installGrants(t *testing.T, ctx context.Context) 
 		ActorID: "fixture", ReasonDigest: reason[:], CorrelationID: identity.New("cor"),
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+const reviewedPrompt = "Synthetic turn two"
+
+func (f supervisorFixture) reviewFollowup(t *testing.T) persistence.CurrentFollowupPolicy {
+	t.Helper()
+	target, err := authz.NewFollowupTarget(f.target(), identity.Derived("trn", f.CheckpointID), reviewedPrompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := authz.NewFollowupPolicy(target, "fixture-turn", []byte(`permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"continueRecoveredSession",resource) when {context.hostID==context.destinationHostID};`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(context.Context, authz.CheckpointTarget, string) *authz.FollowupPolicy { return policy }
+}
+
+func (f supervisorFixture) runFollowup(t *testing.T, ctx context.Context, pool *pgxpool.Pool, session *codex.OfflineSession) {
+	t.Helper()
+	id := identity.Derived("trn", f.CheckpointID)
+	if turn, err := session.StartTurn(ctx, dgruntime.StartRequest{Prompt: reviewedPrompt, Model: "gpt-5.4", WorkingDir: f.Scope.WorkingDir}); turn != nil || !errors.Is(err, codex.ErrCheckpoint) {
+		t.Fatal("ordinary turn on recovered session", err)
+	}
+	if turn, err := session.StartFollowup(ctx, id, reviewedPrompt+".", f.Credential[:]); turn != nil || !errors.Is(err, authz.ErrUnavailable) {
+		t.Fatal("unreviewed follow-up", err)
+	}
+	turn, err := session.StartFollowup(ctx, id, reviewedPrompt, f.Credential[:])
+	if err != nil {
+		t.Fatal("start reviewed follow-up", err)
+	}
+	if _, ok := turn.(dgruntime.SteeringTurn); ok {
+		t.Fatal("steering exposed on reviewed turn")
+	}
+	observeNativeSessionTurn(t, ctx, turn)
+	if retry, err := session.StartFollowup(ctx, id, reviewedPrompt, f.Credential[:]); retry != nil || !errors.Is(err, codex.ErrCheckpoint) {
+		t.Fatal("replayed follow-up", err)
+	}
+	var status string
+	err = pool.QueryRow(ctx, `SELECT o.status FROM offline_followup_reservations r
+ JOIN offline_followup_outcomes o USING(isolation_domain_id,session_id,checkpoint_id,correlation_id)
+ WHERE r.isolation_domain_id=$1 AND r.session_id=$2 AND r.checkpoint_id=$3 AND r.turn_id=$4`, f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, id).Scan(&status)
+	if err != nil || status != "completed" {
+		t.Fatal("missing follow-up completion", err)
+	}
+	attempt, err := persistence.NewRepository(pool).GetInvocationRuntimeAttempt(ctx, f.Scope.IsolationDomainID, f.Invocation.Claim.ID)
+	if err != nil || attempt.Status != "reserved" {
+		t.Fatal("changed original invocation", err)
 	}
 }

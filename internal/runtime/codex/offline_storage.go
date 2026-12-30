@@ -28,6 +28,7 @@ type WorkspaceStorage interface {
 	NativeHistoryEnabled() bool
 	CheckpointHostID() string
 	WorkspaceStartupStore
+	followupStore
 	SaveWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
 	ConsumeWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
 }
@@ -35,11 +36,12 @@ type WorkspaceStorage interface {
 // An ambiguous save can be retried only through its original vault.
 // A replacement supervisor opens a new vault solely for restoration.
 type OfflineVault struct {
-	save    func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
-	consume func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
-	startup WorkspaceStartupStore
-	history bool
-	hostID  string
+	save     func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
+	consume  func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
+	startup  WorkspaceStartupStore
+	followup followupStore
+	history  bool
+	hostID   string
 }
 
 func NewOfflineVault(storage OfflineStorage) *OfflineVault {
@@ -53,7 +55,11 @@ func NewWorkspaceVault(storage WorkspaceStorage) *OfflineVault {
 	if storage == nil {
 		return nil
 	}
-	return &OfflineVault{save: storage.SaveWorkspaceCheckpoint, consume: storage.ConsumeWorkspaceCheckpoint, startup: storage, history: storage.NativeHistoryEnabled(), hostID: storage.CheckpointHostID()}
+	vault := &OfflineVault{save: storage.SaveWorkspaceCheckpoint, consume: storage.ConsumeWorkspaceCheckpoint, startup: storage, history: storage.NativeHistoryEnabled(), hostID: storage.CheckpointHostID()}
+	if storage.InvocationRecoveryBound() {
+		vault.followup = storage
+	}
+	return vault
 }
 
 type checkpointClaim struct {
@@ -62,10 +68,20 @@ type checkpointClaim struct {
 }
 
 type savedContinuation struct {
-	Rollout *rolloutReceipt `json:",omitempty"`
-	Thread  string
-	History [32]byte
-	Turns   int
+	Rollout     *rolloutReceipt `json:",omitempty"`
+	Thread      string          `json:",omitempty"`
+	ArchiveOnly bool            `json:",omitempty"`
+	History     [32]byte
+	Turns       int
+}
+
+func (state *offlineContinuation) metadata() savedContinuation {
+	saved := savedContinuation{ArchiveOnly: state.archiveOnly, History: state.history, Turns: state.turns}
+	// Older readers also require a thread ID before they can resume.
+	if !state.archiveOnly {
+		saved.Thread = state.thread
+	}
+	return saved
 }
 
 // OfflineWorkspaceDigest requires an inactive, private workspace. Keep other
@@ -136,6 +152,9 @@ func (v *OfflineVault) Persist(ctx context.Context, c OfflineCheckpoint, id stri
 	if ctx == nil || state == nil || v == nil || v.save == nil || !state.scope.target(id).Valid() {
 		return ErrCheckpoint
 	}
+	if state.archiveOnly && (!v.history || v.hostID == "") {
+		return ErrCheckpoint
+	}
 	return v.save(ctx, state.scope.target(id), credential, func(ctx context.Context) ([32]byte, []byte, error) {
 		if v.startup != nil && !canonicalParent(state.scope.WorkingDir) {
 			return [32]byte{}, nil, ErrCheckpoint
@@ -156,7 +175,7 @@ func (v *OfflineVault) Persist(ctx context.Context, c OfflineCheckpoint, id stri
 		if !state.claim.CompareAndSwap(nil, &claim) && *state.claim.Load() != claim {
 			return [32]byte{}, nil, ErrCheckpoint
 		}
-		saved := savedContinuation{Thread: state.thread, History: state.history, Turns: state.turns}
+		saved := state.metadata()
 		var prefix []byte
 		if v.history {
 			prefix, saved.Rollout, err = state.historyPrefix(ctx)
@@ -180,7 +199,7 @@ func (v *OfflineVault) Persist(ctx context.Context, c OfflineCheckpoint, id stri
 // private fixture home. Failures after consumption cannot be replayed.
 func (v *OfflineVault) Restore(ctx context.Context, scope OfflineScope, id string, credential []byte, launch func(context.Context) (execution.RuntimeSession, error)) (*OfflineSession, error) {
 	target := scope.target(id)
-	if ctx == nil || v == nil || v.consume == nil || launch == nil || !target.Valid() {
+	if ctx == nil || v == nil || v.consume == nil || v.followup != nil || launch == nil || !target.Valid() {
 		return nil, ErrCheckpoint
 	}
 	destination := workspaceDestination{scope: scope, withWorkspace: v.startup != nil, history: v.history}
@@ -258,7 +277,7 @@ func (r *workspaceDestination) verify(ctx context.Context) ([32]byte, error) {
 
 func parseContinuation(data []byte) (savedContinuation, error) {
 	var saved savedContinuation
-	if json.Unmarshal(data, &saved) != nil || saved.Thread == "" || len(saved.Thread) > 256 || saved.Turns < 1 || saved.Turns >= maximumSessionTurns || saved.History == ([32]byte{}) {
+	if json.Unmarshal(data, &saved) != nil || saved.ArchiveOnly || saved.Thread == "" || len(saved.Thread) > 256 || saved.Turns < 1 || saved.Turns >= maximumSessionTurns || saved.History == ([32]byte{}) {
 		return savedContinuation{}, ErrCheckpoint
 	}
 	return saved, nil

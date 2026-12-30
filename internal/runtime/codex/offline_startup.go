@@ -152,5 +152,12 @@ func (v *OfflineVault) attach(ctx context.Context, scope OfflineScope, target au
 		_ = transport.Session.Close()
 		return nil, err
 	}
-	return v.resumeSaved(ctx, transport.Session, scope, saved)
+	session, err := v.resumeSaved(ctx, transport.Session, scope, saved)
+	if err != nil {
+		return nil, err
+	}
+	if v.followup != nil {
+		session.recovered = &recoveredSession{store: v.followup, target: target, launch: attempt}
+	}
+	return session, nil
 }
