@@ -25,6 +25,7 @@ on:
       - internal/execution/openshell/**
       - internal/runtime/codex/**
       - internal/authz/checkpoint.go
+      - internal/authz/owner_fence*.go
       - internal/persistence/offline_*.go
       - internal/persistence/migrations/*checkpoint*.sql
       - internal/persistence/migrations/*offline*.sql
@@ -54,6 +55,7 @@ on:
       - cmd/dataground-native-owner/**
       - internal/runtime/codex/**
       - internal/authz/checkpoint.go
+      - internal/authz/owner_fence*.go
       - internal/persistence/offline_*.go
       - internal/persistence/migrations/*checkpoint*.sql
       - internal/persistence/migrations/*offline*.sql

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -29,7 +30,7 @@ type supervisorFixture struct {
 	Scope                    codex.OfflineScope
 	CheckpointID             string
 	Key, NextKey, Credential [32]byte
-	Stopped                  codex.OfflineLaunch
+	Witness                  [ed25519.PublicKeySize]byte
 }
 
 func TestNativeCodexDurableCheckpoint(t *testing.T) {
@@ -84,6 +85,12 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	rand.Read(fixture.Key[:])
 	rand.Read(fixture.Credential[:])
 	rand.Read(fixture.NextKey[:])
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(private)
+	fixture.Witness = [32]byte(public)
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +169,24 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	if !untouched {
 		t.Fatal("first owner sent native input")
 	}
-	fixture.Stopped = stopped
+	fence := authz.OwnerFence{Target: stopped.Target, AttemptID: stopped.AttemptID, Binding: stopped.Binding}
+	message, err := fence.SigningBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := [64]byte(ed25519.Sign(private, message))
+	clear(private)
+	pool, err := persistence.OpenPool(ctx, url)
+	if err != nil {
+		t.Fatal("open witness pool")
+	}
+	target := authz.CheckpointTarget{IsolationDomainID: fixture.Scope.IsolationDomainID, SessionID: fixture.Scope.SessionID, CheckpointID: fixture.CheckpointID}
+	err = persistence.NewRepository(pool).RecordOfflineOwnerFence(ctx, target, fixture.Witness, fence, signature)
+	pool.Close()
+	if err != nil {
+		t.Fatal("record owner stop", err)
+	}
+	run("fenced")
 	run("denied")
 	owner, launched := launch("replace")
 	run("stale")
@@ -193,6 +217,7 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	run("replay")
 	var receipts int
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM offline_owner_replacements r
+      JOIN offline_owner_fences f USING(isolation_domain_id,session_id,checkpoint_id,prior_attempt,witness_key)
       JOIN offline_checkpoint_consumptions c USING(isolation_domain_id,session_id,checkpoint_id)
       JOIN offline_checkpoint_attachments a USING(isolation_domain_id,session_id,checkpoint_id)
       JOIN offline_checkpoint_decisions d ON (d.isolation_domain_id,d.session_id,d.checkpoint_id,d.correlation_id,d.phase)
@@ -240,10 +265,7 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if err != nil {
 		t.Fatal(err)
 	}
-	store = store.WithNativeHistory().WithOwnerRecovery(func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return recovery },
-		func(_ context.Context, t authz.CheckpointTarget, id string, binding [32]byte) bool {
-			return f.Stopped == (codex.OfflineLaunch{Target: t, AttemptID: id, Binding: binding})
-		})
+	store = store.WithNativeHistory().WithOwnerRecovery(func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return recovery }, f.Witness)
 	vault := codex.NewWorkspaceVault(store)
 	if nativeBinaryDigest(t, binary) != f.Scope.RuntimeDigest {
 		t.Fatal("runtime changed")
@@ -288,6 +310,11 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		launcher = codex.NewOfflinePipeLauncher(os.NewFile(3, "request"), response, os.NewFile(5, "exit"))
 	}
 	switch mode {
+	case "fenced":
+		if session, err := vault.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher); session != nil || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
+			t.Fatal("retired owner remained observable", err)
+		}
+		return
 	case "unconfirmed", "denied", "replace", "stale":
 		session, err := vault.ReplaceStoppedOwner(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
 		want := persistence.ErrCheckpointUnavailable
