@@ -58,7 +58,7 @@ func (r CheckpointKeyring) freeze() (checkpointKeys, error) {
 }
 
 func isCheckpointSave(action authz.CheckpointAction) bool {
-	return action == authz.SaveCheckpoint || action == authz.SaveWorkspaceCheckpoint || action == authz.SaveHistoryCheckpoint
+	return action == authz.SaveCheckpoint || action == authz.SaveWorkspaceCheckpoint || action == authz.SaveHistoryCheckpoint || action == authz.SaveHostedCheckpoint
 }
 
 func lifetimeAAD(aad []byte, generation int64, expiry time.Time) []byte {

@@ -3,6 +3,7 @@ package authz
 import (
 	"crypto/ed25519"
 	"encoding/hex"
+	"regexp"
 	"strings"
 )
 
@@ -29,4 +30,34 @@ func (f OwnerFence) SigningBytes() ([]byte, error) {
 func (f OwnerFence) VerifiedBy(pin [ed25519.PublicKeySize]byte, signature []byte) bool {
 	msg, err := f.SigningBytes()
 	return err == nil && pin != ([ed25519.PublicKeySize]byte{}) && ed25519.Verify(pin[:], msg, signature)
+}
+
+const HostFenceContract = "dataground.offline-owner-fence/v2"
+
+var checkpointHostID = regexp.MustCompile(`^hst_[0-9a-z]{20,32}$`)
+
+// A route comes from trusted placement configuration. Source and destination
+// identify distinct host incarnations, never addresses supplied by a client.
+type HostRoute struct {
+	Source, Destination string
+	WitnessKey          [ed25519.PublicKeySize]byte
+}
+
+func (r HostRoute) Valid() bool {
+	return checkpointHostID.MatchString(r.Source) && checkpointHostID.MatchString(r.Destination) && r.Source != r.Destination && r.WitnessKey != ([32]byte{})
+}
+
+// The v2 witness attests source exclusion for this one destination. Embedding
+// the canonical v1 fields preserves their scope without accepting a v1 signature.
+func (f OwnerFence) HostSigningBytes(route HostRoute) ([]byte, error) {
+	original, err := f.SigningBytes()
+	if err != nil || !route.Valid() {
+		return nil, ErrInvalid
+	}
+	return []byte(strings.Join([]string{HostFenceContract, route.Source, route.Destination, hex.EncodeToString(route.WitnessKey[:]), string(original)}, "\n")), nil
+}
+
+func (f OwnerFence) VerifiedForHost(route HostRoute, signature []byte) bool {
+	msg, err := f.HostSigningBytes(route)
+	return err == nil && ed25519.Verify(route.WitnessKey[:], msg, signature)
 }
