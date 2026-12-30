@@ -379,7 +379,8 @@ func (sources *CredentialEvidenceSources) open(
 	open := func(ctx context.Context) (io.ReadCloser, error) { return state.openBoundSource(ctx, surface) }
 	var stream io.ReadCloser
 	var err error
-	if surface == "sandbox-logs" && state.provider.expected == canaryprofile.Release0114 {
+	retainedLogs := surface == "sandbox-logs" && state.provider.qualificationCLI()
+	if retainedLogs {
 		stream, err = awaitSandboxLogs(ctx, open, 500*time.Millisecond)
 	} else {
 		stream, err = open(ctx)
@@ -391,7 +392,7 @@ func (sources *CredentialEvidenceSources) open(
 	return &credentialEvidenceStream{
 		source:       stream,
 		state:        state,
-		requireBytes: state.provider.qualificationCLI() && surface == "sandbox-logs",
+		requireBytes: retainedLogs,
 	}, nil
 }
 

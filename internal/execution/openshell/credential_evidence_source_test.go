@@ -9,8 +9,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/asabla/dataground/internal/execution"
+	"github.com/asabla/dataground/internal/security/canaryprofile"
 	"github.com/asabla/dataground/internal/security/canarysource"
 )
 
@@ -528,5 +530,63 @@ func TestSandboxLogReadinessRejectsCommandFailureAndCancellation(t *testing.T) {
 		if !errors.Is(err, ErrCredentialEvidenceSource) || calls != 1 {
 			t.Fatal("failed command or cancelled wait retried")
 		}
+	}
+}
+
+func TestQualificationWaitsForRetainedSandboxLogs(t *testing.T) {
+	for _, release := range []string{canaryprofile.Release0112, canaryprofile.Release0114} {
+		t.Run(release, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				checkRetainedLogReadiness(t, release)
+			})
+		})
+	}
+}
+
+func checkRetainedLogReadiness(t *testing.T, release string) {
+	runner := &scriptedRunner{}
+	provider, ref, record := readyWorkspaceCLITarget(t, runner)
+	provider.expected = release
+	ready, err := json.Marshal(sandboxView{
+		workspaceResource: workspaceResource{ID: "sandbox-uuid", Name: record.SandboxName, Workspace: localWorkspace},
+		Phase:             "Ready",
+		Labels: map[string]string{
+			managedLabel: "true", isolationLabel: shortDigest(ref.IsolationDomainID),
+			executionLabel: ref.ID, operationLabel: shortDigest(record.OperationID),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.results = []scriptedResult{
+		{result: CommandResult{Stdout: []byte("openshell " + release)}},
+		{result: CommandResult{Stdout: append([]byte(nil), ready...)}},
+		{result: CommandResult{Stdout: ready}},
+	}
+	reads := 0
+	logs := &recordingEvidenceStreamRunner{open: func(_ context.Context, _ string, args ...string) (io.ReadCloser, error) {
+		if !containsSequence(args, "logs", record.SandboxName, "--source", "sandbox", "-n", "2000") {
+			t.Fatal("wrong retained log window")
+		}
+		reads++
+		if reads == 1 {
+			return io.NopCloser(strings.NewReader("")), nil
+		}
+		return io.NopCloser(strings.NewReader("first batch")), nil
+	}}
+	sources, err := provider.NewQualificationCredentialEvidenceSources(t.Context(), CredentialEvidenceSourceConfig{
+		RunID: credentialEvidenceTestRunID, Execution: ref, Stream: logs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources.state.next = 3 // Earlier process, environment and filesystem scans are complete.
+	stream, err := sources.OpenSandboxLogs(t.Context(), credentialEvidenceRequest(ref.ID, "sandbox-logs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(stream)
+	if closeErr := stream.Close(); err != nil || closeErr != nil || string(data) != "first batch" || reads != 2 || len(runner.results) != 0 {
+		t.Fatal("expected a fresh sandbox check and complete logs after the empty window")
 	}
 }
