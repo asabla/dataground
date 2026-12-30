@@ -72,6 +72,7 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 		"retained-scratch", "fresh-host", "lost-followup-worker",
 		beforeObservation, afterObservation,
 		beforeObservation + "-lost-workspace", afterObservation + "-lost-workspace",
+		beforeObservation + "-lost-host", afterObservation + "-lost-host",
 	} {
 		t.Run(scenario, func(t *testing.T) { exerciseContainerLoss(t, image, socket, scenario) })
 	}
@@ -79,9 +80,10 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 
 func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 	freshHost := scenario != "retained-scratch"
-	point, loseWorkspace := strings.CutSuffix(scenario, "-lost-workspace")
+	point, loseHost := strings.CutSuffix(scenario, "-lost-host")
+	point, loseWorkspace := strings.CutSuffix(point, "-lost-workspace")
 	loseBoth := point == beforeObservation || point == afterObservation
-	retainDestination := loseBoth && !loseWorkspace
+	retainDestination := loseBoth && !loseWorkspace && !loseHost
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	executable, err := os.Executable()
@@ -214,19 +216,37 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 			t.Fatal(err)
 		}
 		input.Signature = [64]byte(ed25519.Sign(private, msg))
-		clear(private)
+		if !loseHost {
+			clear(private)
+		}
 	} else {
 		input.Signature = signFence(t, private, input.Fence)
 	}
 	stage := "recovery"
 	if loseBoth {
 		input.CrashAt = point
+		var signal captureNotice
 		killAtBarrier(stage, func(decoder *json.Decoder) bool {
-			var signal captureNotice
-			return decoder.Decode(&signal) == nil && signal.Checkpoint == fixture.target() && signal.Point == point
+			return decoder.Decode(&signal) == nil && signal.Fence.Target == fixture.target() && signal.Point == point &&
+				signal.Fence.Binding == notice.Launch.Binding && signal.Fence.AttemptID != notice.Launch.AttemptID
 		})
+		if loseHost {
+			// The runner selects the successor only after confirming removal of
+			// the exact destination container. Neither victim sees this placement.
+			next := authz.HostRoute{Source: fixture.Route.Destination, Destination: identity.New("hst"), WitnessKey: fixture.Witness}
+			msg, err := signal.Fence.FollowupSigningBytes(fixture.followupTarget(t), fixture.Route, next.Destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input.Fence = signal.Fence
+			input.Signature = [64]byte(ed25519.Sign(private, msg))
+			clear(private)
+			input.Fixture.PriorRoute = fixture.Route
+			input.Fixture.Route = next
+			input.Fixture.Host = next.Destination
+		}
 		// Only the replacement knows whether the private volume survived.
-		input.Fixture.RecordedOnly = loseWorkspace
+		input.Fixture.RecordedOnly = loseWorkspace || loseHost
 		stage = "reconcile"
 	}
 	replacement := create(stage)
