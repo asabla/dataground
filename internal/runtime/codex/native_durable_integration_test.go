@@ -22,6 +22,7 @@ import (
 	"github.com/asabla/dataground/internal/execution"
 	"github.com/asabla/dataground/internal/identity"
 	"github.com/asabla/dataground/internal/persistence"
+	"github.com/asabla/dataground/internal/reconcile"
 	dgruntime "github.com/asabla/dataground/internal/runtime"
 	"github.com/asabla/dataground/internal/runtime/codex"
 )
@@ -29,6 +30,7 @@ import (
 // The parent owns the replacement process. Each supervisor has its own Go
 // heap, database pool and credentials. The synthetic home is disposable.
 type supervisorFixture struct {
+	Invocation               fixtureInvocation
 	Route                    authz.HostRoute
 	Host                     string
 	Scope                    codex.OfflineScope
@@ -120,6 +122,9 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		t.Fatal("unknown recovery stage")
 	}
 	fixture := input.Fixture
+	if fixture.Host != "" {
+		fixture.Invocation = fixture.claimRecovery(t, ctx, url)
+	}
 	workspace := filepath.Join(root, "workspace")
 	home := filepath.Join(root, "home")
 	path := filepath.Join(workspace, "fixture.txt")
@@ -475,6 +480,19 @@ func (f supervisorFixture) vault(t *testing.T, pool *pgxpool.Pool, mode string) 
 		store = store.WithNativeHistory().WithOwnerRecovery(resolve, f.Witness)
 	}
 
+	if f.Host != "" && mode != "next" {
+		worker := reconcile.SyntheticRecoveryWorker{Scope: f.Invocation.Scope, Readiness: func(ctx context.Context) error {
+			if nativeBinaryDigest(t, os.Getenv("DATAGROUND_TEST_CODEX_SESSION_BINARY")) != f.Scope.RuntimeDigest {
+				return codex.ErrCheckpoint
+			}
+			return ctx.Err()
+		}}
+		vault, err := worker.Vault(store, f.Invocation.Claim, f.Invocation.Effect, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return vault
+	}
 	return codex.NewWorkspaceVault(store)
 }
 

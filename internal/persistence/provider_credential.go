@@ -194,13 +194,26 @@ func (repository *Repository) AuthorizeProviderCredentialUse(
 		return fmt.Errorf("begin provider credential authorization: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	_, decision := authorizeProviderCredentialUse(ctx, tx, use)
+	if decision != nil && !errors.Is(decision, ErrProviderCredentialUnauthorized) {
+		return decision
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit provider credential authorization: %w", err)
+	}
+	return decision
+}
+
+// Keep the grant lock through a dependent effect when the caller owns the
+// transaction. Denials are completed decisions and must also be committed.
+func authorizeProviderCredentialUse(ctx context.Context, tx pgx.Tx, use ProviderCredentialUse) (time.Time, error) {
 	if err := lockProviderCredentialGrant(ctx, tx, use.IsolationDomainID, use.RevisionID, use.ProviderProfile, use.Purpose); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	var generation int64
 	var operation string
 	var activatedAt, expiresAt *time.Time
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT generation, operation, activated_at, expires_at
 		FROM provider_credential_grant_events
 		WHERE isolation_domain_id = $1
@@ -214,11 +227,11 @@ func (repository *Repository) AuthorizeProviderCredentialUse(
 	)
 	exists := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("resolve provider credential grant: %w", err)
+		return time.Time{}, fmt.Errorf("resolve provider credential grant: %w", err)
 	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-		return fmt.Errorf("read provider credential authorization time: %w", err)
+		return time.Time{}, fmt.Errorf("read provider credential authorization time: %w", err)
 	}
 	allowed := exists && operation == "activate" && activatedAt != nil && expiresAt != nil &&
 		!now.Before(*activatedAt) && now.Before(*expiresAt)
@@ -239,15 +252,12 @@ func (repository *Repository) AuthorizeProviderCredentialUse(
 	`, identity.New("pcd"), use.Contract, use.IsolationDomainID, use.RevisionID,
 		use.OperationID, use.ProviderProfile, use.Purpose, use.Phase,
 		grantGeneration, outcome, use.ActorID, use.CorrelationID); err != nil {
-		return fmt.Errorf("record provider credential authorization: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit provider credential authorization: %w", err)
+		return time.Time{}, fmt.Errorf("record provider credential authorization: %w", err)
 	}
 	if !allowed {
-		return ErrProviderCredentialUnauthorized
+		return time.Time{}, ErrProviderCredentialUnauthorized
 	}
-	return nil
+	return *expiresAt, nil
 }
 
 type providerCredentialGrantQuerier interface {
