@@ -68,14 +68,20 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 		os.Getenv("DATAGROUND_TEST_CHECKPOINT_DATABASE_URL") == "" || os.Getenv("DATAGROUND_TEST_CODEX_SESSION_BINARY") == "" {
 		t.Fatal("missing pinned recovery fixture")
 	}
-	for _, scenario := range []string{"retained-scratch", "fresh-host", "lost-followup-worker", beforeObservation, afterObservation} {
+	for _, scenario := range []string{
+		"retained-scratch", "fresh-host", "lost-followup-worker",
+		beforeObservation, afterObservation,
+		beforeObservation + "-lost-workspace", afterObservation + "-lost-workspace",
+	} {
 		t.Run(scenario, func(t *testing.T) { exerciseContainerLoss(t, image, socket, scenario) })
 	}
 }
 
 func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 	freshHost := scenario != "retained-scratch"
-	loseBoth := scenario == beforeObservation || scenario == afterObservation
+	point, loseWorkspace := strings.CutSuffix(scenario, "-lost-workspace")
+	loseBoth := point == beforeObservation || point == afterObservation
+	retainDestination := loseBoth && !loseWorkspace
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	executable, err := os.Executable()
@@ -101,7 +107,7 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 	}
 	validID := regexp.MustCompile(`^[a-f0-9]{64}$`)
 	var volume string
-	if !freshHost || loseBoth {
+	if !freshHost || retainDestination {
 		volume = docker("volume", "create")
 		if !validID.MatchString(volume) {
 			t.Fatal("unexpected volume identity")
@@ -111,7 +117,7 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 	create := func(stage string) string {
 		t.Helper()
 		scratchFlag, scratch := "--tmpfs", "/tmp:rw,exec,size=256m"
-		if !freshHost || (loseBoth && stage != "victim") {
+		if !freshHost || (retainDestination && stage != "victim") {
 			scratchFlag, scratch = "--mount", "type=volume,source="+volume+",target=/tmp"
 		}
 		args := []string{"create", "-i", "--network", "none", "--read-only", "--restart=no",
@@ -214,11 +220,13 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 	}
 	stage := "recovery"
 	if loseBoth {
-		input.CrashAt = scenario
+		input.CrashAt = point
 		killAtBarrier(stage, func(decoder *json.Decoder) bool {
 			var signal captureNotice
-			return decoder.Decode(&signal) == nil && signal.Checkpoint == fixture.target() && signal.Point == scenario
+			return decoder.Decode(&signal) == nil && signal.Checkpoint == fixture.target() && signal.Point == point
 		})
+		// Only the replacement knows whether the private volume survived.
+		input.Fixture.RecordedOnly = loseWorkspace
 		stage = "reconcile"
 	}
 	replacement := create(stage)
