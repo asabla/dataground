@@ -23,7 +23,7 @@ func TestOfflineInvocationFencesWorkerAtRelease(t *testing.T) {
 }
 
 func TestOfflineFollowupTransfer(t *testing.T) {
-	for _, scenario := range []string{"transfer", "recorded", "worker-only"} {
+	for _, scenario := range []string{"transfer", "recorded", "worker-only", "relocated", "relocated-pending"} {
 		t.Run(scenario, func(t *testing.T) { exerciseInvocationRecovery(t, scenario) })
 	}
 }
@@ -212,6 +212,9 @@ func exerciseInvocationRecovery(t *testing.T, scenario string) {
 	}
 	replacement := func() *persistence.OfflineCheckpointStore { return bind(route.Destination, replace(), inv.effect) }
 	switch scenario {
+	case "relocated", "relocated-pending":
+		f.exerciseRelocation(t, inv, route, key, id, newer, replacement, scenario == "relocated")
+		return
 	case "recorded", "worker-only":
 		f.exerciseRecordedTransfer(t, db, inv, route, id, newer, replacement, scenario == "worker-only")
 		return

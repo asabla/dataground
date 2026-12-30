@@ -71,6 +71,8 @@ func (repo *Repository) RecordFollowupObservation(ctx context.Context, t authz.F
         SELECT $1,$2,$3,$4,$5,$6,$7 WHERE NOT EXISTS (
             SELECT 1 FROM offline_followup_outcomes WHERE isolation_domain_id=$1 AND session_id=$2
               AND checkpoint_id=$3 AND status<>$7)
+        AND NOT EXISTS (SELECT 1 FROM offline_followup_fences
+            WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3)
         ON CONFLICT DO NOTHING`, t.IsolationDomainID, t.SessionID, t.CheckpointID, r.id, r.launch, o.EvidenceDigest[:], o.Status)
 	if err != nil {
 		return err
@@ -120,7 +122,7 @@ func (s *OfflineCheckpointStore) reconcileReservedFollowup(ctx context.Context, 
 	f := activeFollowup{store: s, target: t, restore: restore, recovery: recovery, verify: verify, contract: contract}
 	var status string
 	_, _, err = f.authorize(ctx, func(tx pgx.Tx, binding [32]byte) error {
-		r, err := lockReservedInput(ctx, tx, t, s.route, binding)
+		r, err := f.lockReconciliation(ctx, tx, binding)
 		if err != nil {
 			return err
 		}
@@ -149,7 +151,7 @@ func (f activeFollowup) reconcile(ctx context.Context, tx pgx.Tx, r followupRese
         WHERE o.isolation_domain_id=$1 AND o.session_id=$2 AND o.checkpoint_id=$3
           AND o.correlation_id=$4`,
 		t.IsolationDomainID, t.SessionID, t.CheckpointID, id, r.launch).Scan(&status, &confirmed)
-	if err == nil && f.contract == authz.RecordedFollowupContract && !confirmed {
+	if err == nil && f.contract != authz.FollowupReconciliationContract && !confirmed {
 		return "pending", nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {

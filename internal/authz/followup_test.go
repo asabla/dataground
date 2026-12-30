@@ -40,7 +40,24 @@ func TestFollowupRequiresExactReviewedInputAndDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, other := range []*FollowupPolicy{nil, policy, reconcile} {
+	relocated, err := NewRelocatedFollowupPolicy(target, route, "placement", []byte("permit(principal,action,resource);"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []*FollowupPolicy{nil, policy, reconcile, recorded} {
+		if got, _ := other.DecideRelocatedReconciliation(t.Context(), actor, target, CheckpointEntry, route, route.Destination); got != OutcomeUnavailable {
+			t.Fatal("unrelated grant authorized relocation")
+		}
+	}
+	if got, _ := relocated.DecideRelocatedReconciliation(t.Context(), actor, target, CheckpointEntry, route, route.Source); got != OutcomeDenied {
+		t.Fatal("released on lost host")
+	}
+	changedRoute := route
+	changedRoute.Destination = identity.New("hst")
+	if got, _ := relocated.DecideRelocatedReconciliation(t.Context(), actor, target, CheckpointEffect, changedRoute, changedRoute.Destination); got != OutcomeUnavailable {
+		t.Fatal("changed authorized placement")
+	}
+	for _, other := range []*FollowupPolicy{nil, policy, reconcile, relocated} {
 		if got, _ := other.DecideRecordedReconciliation(t.Context(), actor, target, CheckpointEffect, route, route.Destination); got != OutcomeUnavailable {
 			t.Fatal("unrelated grant authorized a recorded result")
 		}

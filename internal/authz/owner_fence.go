@@ -61,3 +61,21 @@ func (f OwnerFence) VerifiedForHost(route HostRoute, signature []byte) bool {
 	msg, err := f.HostSigningBytes(route)
 	return err == nil && ed25519.Verify(route.WitnessKey[:], msg, signature)
 }
+
+const FollowupFenceContract = "dataground.offline-followup-fence/v1"
+
+// FollowupSigningBytes attests exclusion of the attached destination launch,
+// never a terminal result. The witness signs only after confirming its loss.
+// Embed the original route and require a third, distinct host incarnation.
+func (f OwnerFence) FollowupSigningBytes(t FollowupTarget, original HostRoute, replacement string) ([]byte, error) {
+	launch, err := f.HostSigningBytes(original)
+	if err != nil || !t.Valid() || t.CheckpointTarget != f.Target || !checkpointHostID.MatchString(replacement) || replacement == original.Source || replacement == original.Destination {
+		return nil, ErrInvalid
+	}
+	return []byte(strings.Join([]string{FollowupFenceContract, replacement, t.TurnID, hex.EncodeToString(t.PromptDigest[:]), string(launch)}, "\n")), nil
+}
+
+func (f OwnerFence) VerifiedForFollowup(t FollowupTarget, original HostRoute, replacement string, signature []byte) bool {
+	msg, err := f.FollowupSigningBytes(t, original, replacement)
+	return err == nil && ed25519.Verify(original.WitnessKey[:], msg, signature)
+}

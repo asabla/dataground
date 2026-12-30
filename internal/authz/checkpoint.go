@@ -26,6 +26,7 @@ const CheckpointPurgeContract = "dataground.offline-checkpoint-purge/v1"
 type CheckpointAction string
 
 const (
+	reconcileRelocatedTurn     CheckpointAction = "reconcileRelocatedTurn"
 	reconcileRecordedTurn      CheckpointAction = "reconcileRecordedTurn"
 	reconcileRecoveredTurn     CheckpointAction = "reconcileRecoveredTurn"
 	continueRecoveredSession   CheckpointAction = "continueRecoveredSession"
@@ -44,6 +45,8 @@ const (
 
 func (a CheckpointAction) Contract() string {
 	switch a {
+	case reconcileRelocatedTurn:
+		return RelocatedFollowupContract
 	case reconcileRecordedTurn:
 		return RecordedFollowupContract
 	case reconcileRecoveredTurn:
@@ -74,7 +77,7 @@ func (a CheckpointAction) allowsHost(route HostRoute, host string) bool {
 		return host == route.Source
 	case RestoreHostedCheckpoint:
 		return host == route.Source || host == route.Destination
-	case RecoverHostedCheckpoint, continueRecoveredSession, reconcileRecoveredTurn, reconcileRecordedTurn:
+	case RecoverHostedCheckpoint, continueRecoveredSession, reconcileRecoveredTurn, reconcileRecordedTurn, reconcileRelocatedTurn:
 		return host == route.Destination
 	default:
 		return false
@@ -177,7 +180,7 @@ func (p *CheckpointPolicy) decide(ctx context.Context, actor authn.Principal, ta
 	fields["sessionID"] = cedar.String(target.SessionID)
 	fields["phase"] = cedar.String(phase)
 	switch p.contract {
-	case HostedCheckpointContract, HostRecoveryContract, FollowupContract, FollowupReconciliationContract, RecordedFollowupContract:
+	case HostedCheckpointContract, HostRecoveryContract, FollowupContract, FollowupReconciliationContract, RecordedFollowupContract, RelocatedFollowupContract:
 		if !route.Valid() || !action.allowsHost(route, host) {
 			return OutcomeDenied, p.descriptor
 		}
