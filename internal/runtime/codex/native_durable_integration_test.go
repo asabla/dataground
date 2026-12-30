@@ -107,12 +107,12 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		}
 		input.Fixture, private = newSupervisorFixture(t)
 		defer clear(private)
-	case "victim", "recovery":
+	case "victim", "recovery", "reconcile":
 		if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil || !input.Fixture.target().Valid() {
 			t.Fatal("missing container fixture")
 		}
 		root = filepath.Join("/tmp", input.Fixture.Scope.SessionID)
-		if stage == "victim" || input.Fixture.Host != "" {
+		if stage == "victim" || (stage == "recovery" && input.Fixture.Host != "") {
 			// Exclusive creation proves the destination did not inherit
 			// the source workspace or its private home.
 			if err := os.Mkdir(root, 0700); err != nil {
@@ -123,8 +123,12 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		t.Fatal("unknown recovery stage")
 	}
 	fixture := input.Fixture
+	if stage == "reconcile" {
+		input.reconcileAfterLoss(t, ctx, url, binary, root)
+		return
+	}
 	if fixture.Host != "" {
-		fixture.Invocation = fixture.claimRecovery(t, ctx, url)
+		fixture.Invocation = fixture.claimRecovery(t, ctx, url, false)
 	}
 	workspace := filepath.Join(root, "workspace")
 	home := filepath.Join(root, "home")
@@ -252,7 +256,11 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 			t.Fatal("owner pool unavailable")
 		}
 		defer observer.Close()
-		if err := owner.WatchFollowup(fixture.followupTarget(t), persistence.NewRepository(observer)); err != nil {
+		var writer codex.FollowupObservationWriter = persistence.NewRepository(observer)
+		if input.CrashAt != "" {
+			writer = &captureBarrier{point: input.CrashAt, writer: writer, process: launched}
+		}
+		if err := owner.WatchFollowup(fixture.followupTarget(t), writer); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -273,7 +281,7 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		t.Fatal("native process still running")
 	}
 	if fixture.LoseWorker {
-		fixture.Invocation = fixture.claimRecovery(t, ctx, url)
+		fixture.Invocation = fixture.claimRecovery(t, ctx, url, true)
 		run("reconciled")
 		run("reconciled")
 	}

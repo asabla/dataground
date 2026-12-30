@@ -1,0 +1,95 @@
+package codex_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/asabla/dataground/internal/authz"
+	"github.com/asabla/dataground/internal/persistence"
+	dgruntime "github.com/asabla/dataground/internal/runtime"
+	"github.com/asabla/dataground/internal/runtime/codex"
+)
+
+// The outer harness can kill the entire destination PID namespace at either
+// side of the database commit. No terminal status crosses the control pipe.
+type captureNotice struct {
+	Checkpoint authz.CheckpointTarget
+	Point      string
+}
+
+type captureBarrier struct {
+	point   string
+	writer  codex.FollowupObservationWriter
+	process *nativeSessionProcess
+}
+
+func (b *captureBarrier) RecordFollowupObservation(ctx context.Context, target authz.FollowupTarget, route authz.HostRoute, evidence dgruntime.FollowupObservation) error {
+	input := b.process.input
+	input.mu.Lock()
+	single := input.initializations == 1 && input.threads == 0 && input.resumes == 1 && input.turns == 1
+	input.mu.Unlock()
+	if !single || evidence.Status != "completed" {
+		return codex.ErrCheckpoint
+	}
+	switch b.point {
+	case afterObservation:
+		if err := b.writer.RecordFollowupObservation(ctx, target, route, evidence); err != nil {
+			return err
+		}
+	case beforeObservation:
+	default:
+		return codex.ErrCheckpoint
+	}
+	// The worker has not received the terminal notification. Never release
+	// that notification if the harness misses its injection window.
+	if err := json.NewEncoder(os.Stdout).Encode(captureNotice{target.CheckpointTarget, b.point}); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (input recoveryInput) reconcileAfterLoss(t *testing.T, ctx context.Context, url, binary, root string) {
+	t.Helper()
+	f := input.Fixture
+	if !f.Route.Valid() || f.Host != f.Route.Destination || f.Scope.WorkingDir != filepath.Join(root, "workspace") {
+		t.Fatal("wrong reconciliation host")
+	}
+	mode := "pending"
+	expected := 0
+	switch input.CrashAt {
+	case afterObservation:
+		mode = "reconciled"
+		expected = 1
+	case beforeObservation:
+	default:
+		t.Fatal("unknown observation barrier")
+	}
+	// The destination volume retains the workspace needed for authorization.
+	// Eliminate native history before the first read to exclude replay.
+	if err := os.RemoveAll(filepath.Join(root, "home")); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := persistence.OpenPool(ctx, url)
+	if err != nil {
+		t.Fatal("missing recovery database")
+	}
+	defer pool.Close()
+	var reservations, observations, outcomes int
+	err = pool.QueryRow(ctx, `SELECT count(*),count(e.status),count(o.status)
+        FROM offline_followup_reservations r
+        LEFT JOIN offline_followup_observations e USING(isolation_domain_id,session_id,checkpoint_id)
+        LEFT JOIN offline_followup_outcomes o USING(isolation_domain_id,session_id,checkpoint_id)
+        WHERE r.isolation_domain_id=$1 AND r.session_id=$2 AND r.checkpoint_id=$3 AND r.turn_id=$4`,
+		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, f.followupTarget(t).TurnID).Scan(&reservations, &observations, &outcomes)
+	if err != nil || reservations != 1 || observations != expected || outcomes != 0 {
+		t.Fatal("unexpected evidence after process loss", err)
+	}
+	f.Invocation = f.claimRecovery(t, ctx, url, true)
+	for range 2 {
+		f.run(t, ctx, url, binary, mode)
+	}
+}
