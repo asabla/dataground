@@ -138,6 +138,11 @@ func (w *checkpointWorker) record(ctx context.Context, tx pgx.Tx, a checkpointAt
 	if result.RowsAffected() != 1 {
 		return time.Time{}, ErrCheckpointUnavailable
 	}
+	if a.renewalOf != "" {
+		if err := w.extendFollowup(ctx, tx, a, grantExpiry); err != nil {
+			return time.Time{}, err
+		}
+	}
 	// Translate the shortest database lifetime to a conservative local
 	// deadline. Include query and commit latency in the worker's budget.
 	start := time.Now()

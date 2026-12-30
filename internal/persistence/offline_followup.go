@@ -3,11 +3,13 @@ package persistence
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/asabla/dataground/internal/authz"
+	"github.com/asabla/dataground/internal/identity"
 	dgruntime "github.com/asabla/dataground/internal/runtime"
 )
 
@@ -40,29 +42,89 @@ func (s *OfflineCheckpointStore) ReserveFollowup(ctx context.Context, t authz.Fo
 	if err != nil {
 		return zero, err
 	}
-	if err := s.decideFollowup(ctx, s.repo.pool, restore, t, authz.CheckpointEntry); err != nil {
-		return zero, err
-	}
-	binding, err := verify(ctx)
-	if err != nil {
-		return zero, err
-	}
-	deadline, err := s.authorizeBounded(ctx, restore, authz.CheckpointEffect, func(tx pgx.Tx) error {
-		if err := s.decide(ctx, tx, recovery, authz.CheckpointEffect); err != nil {
-			return err
-		}
-		if err := s.decideFollowup(ctx, tx, restore, t, authz.CheckpointEffect); err != nil {
-			return err
-		}
+	active := activeFollowup{store: s, target: t, restore: restore, recovery: recovery, verify: verify}
+	binding, deadline, err := active.authorize(ctx, func(tx pgx.Tx, binding [32]byte) error {
 		return s.reserveAttachedTurn(ctx, tx, restore, t.TurnID, launch, binding)
 	})
 	if err != nil {
 		return zero, err
 	}
-	repo, id := s.repo, restore.correlation
-	return dgruntime.FollowupPermit{Deadline: deadline, Record: func(ctx context.Context, status string) error {
-		return repo.recordFollowup(ctx, t.CheckpointTarget, id, status)
-	}}, nil
+	active.binding = binding
+	return dgruntime.FollowupPermit{
+		Deadline: deadline, Renew: active.renew, Check: active.check,
+		Record: func(ctx context.Context, status string) error {
+			return s.repo.recordFollowup(ctx, t.CheckpointTarget, restore.correlation, status)
+		},
+	}, nil
+}
+
+// Keep the authenticated fixture identity and reservation scope without
+// retaining the submitted credential or prompt. Rechecks use value copies
+// so concurrent observations cannot change the original audit correlation.
+type activeFollowup struct {
+	store             *OfflineCheckpointStore
+	target            authz.FollowupTarget
+	restore, recovery checkpointAttempt
+	verify            func(context.Context) ([32]byte, error)
+	binding           [32]byte
+}
+
+func (f activeFollowup) renew(ctx context.Context) (time.Time, error) {
+	f.restore.renewalOf = f.restore.correlation
+	return f.recheck(ctx)
+}
+
+func (f activeFollowup) check(ctx context.Context) error {
+	_, err := f.recheck(ctx)
+	return err
+}
+
+func (f activeFollowup) recheck(ctx context.Context) (time.Time, error) {
+	if ctx == nil {
+		return time.Time{}, authz.ErrInvalid
+	}
+	reservation := f.restore.correlation
+	f.restore.correlation = identity.New("cor")
+	f.recovery.correlation = identity.New("cor")
+	for _, attempt := range []checkpointAttempt{f.restore, f.recovery} {
+		if err := f.store.authorize(ctx, attempt, authz.CheckpointEntry, nil); err != nil {
+			return time.Time{}, err
+		}
+	}
+	_, limit, err := f.authorize(ctx, func(tx pgx.Tx, current [32]byte) error {
+		if current != f.binding {
+			return ErrCheckpointUnavailable
+		}
+		return lockActiveFollowup(ctx, tx, f.target, reservation)
+	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !time.Now().Before(limit) {
+		return time.Time{}, ErrLeaseLost
+	}
+	return limit, nil
+}
+
+func (f activeFollowup) authorize(ctx context.Context, apply func(pgx.Tx, [32]byte) error) ([32]byte, time.Time, error) {
+	s := f.store
+	if err := s.decideFollowup(ctx, s.repo.pool, f.restore, f.target, authz.CheckpointEntry); err != nil {
+		return [32]byte{}, time.Time{}, err
+	}
+	binding, err := f.verify(ctx)
+	if err != nil {
+		return [32]byte{}, time.Time{}, err
+	}
+	deadline, err := s.authorizeBounded(ctx, f.restore, authz.CheckpointEffect, func(tx pgx.Tx) error {
+		if err := s.decide(ctx, tx, f.recovery, authz.CheckpointEffect); err != nil {
+			return err
+		}
+		if err := s.decideFollowup(ctx, tx, f.restore, f.target, authz.CheckpointEffect); err != nil {
+			return err
+		}
+		return apply(tx, binding)
+	})
+	return binding, deadline, err
 }
 
 type followupAuditWriter interface {
