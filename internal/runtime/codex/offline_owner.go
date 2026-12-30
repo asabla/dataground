@@ -21,6 +21,7 @@ import (
 type OfflineProcessOwner struct {
 	mu       sync.Mutex
 	scope    OfflineScope
+	hostID   string
 	target   authz.CheckpointTarget
 	binding  [32]byte
 	start    func(context.Context) (execution.RuntimeSession, error)
@@ -34,6 +35,20 @@ func NewOfflineProcessOwner(scope OfflineScope, id string, start func(context.Co
 		return nil, ErrCheckpoint
 	}
 	return &OfflineProcessOwner{scope: scope, target: scope.target(id), binding: binding, start: start}, nil
+}
+
+// NewHostedProcessOwner binds the trusted launch endpoint to one host
+// incarnation. The control request cannot select a different local host.
+func NewHostedProcessOwner(scope OfflineScope, id string, route authz.HostRoute, localHost string, start func(context.Context) (execution.RuntimeSession, error)) (*OfflineProcessOwner, error) {
+	if !route.Valid() || (localHost != route.Source && localHost != route.Destination) {
+		return nil, ErrCheckpoint
+	}
+	owner, err := NewOfflineProcessOwner(scope, id, start)
+	if err != nil {
+		return nil, err
+	}
+	owner.hostID = localHost
+	return owner, nil
 }
 
 // Close releases any unclaimed process after Serve has returned.
@@ -107,7 +122,7 @@ func (o *OfflineProcessOwner) Serve(ctx context.Context, in, out, exit *os.File)
 	stop := context.AfterFunc(ctx, func() { in.Close(); out.Close() })
 	defer stop()
 	req, err := readOwnerRequest(in)
-	if err != nil || ctx.Err() != nil || req.Ref.Target != o.target || req.Ref.Binding != o.binding || req.Ref.AttemptID == "" {
+	if err != nil || ctx.Err() != nil || req.Ref.HostID != o.hostID || req.Ref.Target != o.target || req.Ref.Binding != o.binding || req.Ref.AttemptID == "" {
 		return ErrStartupUnconfirmed
 	}
 	if req.Action == "launch" {

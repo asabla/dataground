@@ -26,6 +26,7 @@ type OfflineStorage interface {
 // WorkspaceStorage requires separate authority for copying synthetic files.
 type WorkspaceStorage interface {
 	NativeHistoryEnabled() bool
+	CheckpointHostID() string
 	WorkspaceStartupStore
 	SaveWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, []byte, error)) error
 	ConsumeWorkspaceCheckpoint(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
@@ -38,6 +39,7 @@ type OfflineVault struct {
 	consume func(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, error)
 	startup WorkspaceStartupStore
 	history bool
+	hostID  string
 }
 
 func NewOfflineVault(storage OfflineStorage) *OfflineVault {
@@ -51,7 +53,7 @@ func NewWorkspaceVault(storage WorkspaceStorage) *OfflineVault {
 	if storage == nil {
 		return nil
 	}
-	return &OfflineVault{save: storage.SaveWorkspaceCheckpoint, consume: storage.ConsumeWorkspaceCheckpoint, startup: storage, history: storage.NativeHistoryEnabled()}
+	return &OfflineVault{save: storage.SaveWorkspaceCheckpoint, consume: storage.ConsumeWorkspaceCheckpoint, startup: storage, history: storage.NativeHistoryEnabled(), hostID: storage.CheckpointHostID()}
 }
 
 type checkpointClaim struct {

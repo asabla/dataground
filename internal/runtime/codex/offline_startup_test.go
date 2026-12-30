@@ -80,3 +80,57 @@ func TestOfflineStartupRejectsUnconfirmedOrUnauthorizedTransport(t *testing.T) {
 		})
 	}
 }
+
+type hostArchiveProbe struct {
+	WorkspaceStartupStore
+	requested bool
+}
+
+func (p *hostArchiveProbe) RecoverHostStartup(ctx context.Context, _ authz.CheckpointTarget, _ []byte, verify func(context.Context) ([32]byte, error)) ([]byte, string, error) {
+	if _, err := verify(ctx); err != nil {
+		return nil, "", err
+	}
+	p.requested = true
+	return nil, "", authz.ErrDenied
+}
+
+func TestOfflineHostedRecoveryRequiresFreshScratch(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	workspace := filepath.Join(parent, "workspace")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := OfflineWorkspaceDigest(ctx, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := OfflineScope{IsolationDomainID: identity.New("iso"), SessionID: identity.New("ses"), WorkingDir: workspace, WorkspaceDigest: digest, RuntimeDigest: [32]byte{1}}
+	probe := &hostArchiveProbe{}
+	vault := OfflineVault{startup: probe, history: true, hostID: identity.New("hst")}
+	id := identity.New("cpt")
+	check := func(want error, requested bool) {
+		t.Helper()
+		session, err := vault.RecoverOnHost(ctx, scope, id, nil, &OfflinePipeLauncher{})
+		if session != nil || !errors.Is(err, want) || probe.requested != requested {
+			t.Fatal("unexpected archive admission", err)
+		}
+	}
+	// Even an identical workspace cannot be reused at the new host.
+	check(ErrCheckpoint, false)
+	if err := os.Remove(workspace); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(parent, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(ErrCheckpoint, false)
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	check(authz.ErrDenied, true)
+}

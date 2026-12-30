@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/asabla/dataground/internal/authn"
 	"github.com/asabla/dataground/internal/authz"
 	"github.com/asabla/dataground/internal/execution"
@@ -27,6 +29,8 @@ import (
 // The parent owns the replacement process. Each supervisor has its own Go
 // heap, database pool and credentials. The synthetic home is disposable.
 type supervisorFixture struct {
+	Route                    authz.HostRoute
+	Host                     string
 	Scope                    codex.OfflineScope
 	CheckpointID             string
 	Key, NextKey, Credential [32]byte
@@ -105,7 +109,9 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 			t.Fatal("missing container fixture")
 		}
 		root = filepath.Join("/tmp", input.Fixture.Scope.SessionID)
-		if stage == "victim" {
+		if stage == "victim" || input.Fixture.Host != "" {
+			// Exclusive creation proves the destination did not inherit
+			// the source workspace or its private home.
 			if err := os.Mkdir(root, 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -148,13 +154,20 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	launch := func(mode string) (*codex.OfflineProcessOwner, *nativeSessionProcess) {
 		t.Helper()
 		var launched *nativeSessionProcess
-		owner, err := codex.NewOfflineProcessOwner(fixture.Scope, fixture.CheckpointID, func(ctx context.Context) (execution.RuntimeSession, error) {
+		start := func(ctx context.Context) (execution.RuntimeSession, error) {
 			if launched != nil || nativeBinaryDigest(t, binary) != fixture.Scope.RuntimeDigest {
 				t.Fatal("duplicate launch or runtime drift")
 			}
 			launched, _, _ = launchNativeFixture(t, ctx, binary, root)
 			return launched, nil
-		})
+		}
+		var owner *codex.OfflineProcessOwner
+		var err error
+		if fixture.Host != "" {
+			owner, err = codex.NewHostedProcessOwner(fixture.Scope, fixture.CheckpointID, fixture.Route, fixture.Host, start)
+		} else {
+			owner, err = codex.NewOfflineProcessOwner(fixture.Scope, fixture.CheckpointID, start)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,13 +215,27 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal("open witness pool")
 	}
-	err = persistence.NewRepository(pool).RecordOfflineOwnerFence(ctx, fixture.target(), fixture.Witness, input.Fence, input.Signature)
+	repo := persistence.NewRepository(pool)
+	if fixture.Host != "" {
+		err = repo.RecordHostFence(ctx, fixture.target(), fixture.Route, input.Fence, input.Signature)
+	} else {
+		err = repo.RecordOfflineOwnerFence(ctx, fixture.target(), fixture.Witness, input.Fence, input.Signature)
+	}
 	pool.Close()
 	if err != nil {
 		t.Fatal("record owner stop", err)
 	}
-	run("fenced")
+	if fixture.Host == "" {
+		run("fenced")
+	}
 	run("denied")
+	if fixture.Host != "" {
+		for _, dir := range []string{home, workspace} {
+			if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unauthorized installation")
+			}
+		}
+	}
 	owner, launched := launch("replace")
 	run("stale")
 	serveSupervisor(t, ctx, owner, childFor("observe"), false)
@@ -237,6 +264,10 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	}
 	run("replay")
 	var receipts int
+	action := authz.ReplaceOfflineOwner
+	if fixture.Host != "" {
+		action = authz.RecoverHostedCheckpoint
+	}
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM offline_owner_replacements r
       JOIN offline_owner_fences f USING(isolation_domain_id,session_id,checkpoint_id,prior_attempt,witness_key)
       JOIN offline_checkpoint_consumptions c USING(isolation_domain_id,session_id,checkpoint_id)
@@ -244,8 +275,8 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
       JOIN offline_checkpoint_decisions d ON (d.isolation_domain_id,d.session_id,d.checkpoint_id,d.correlation_id,d.phase)
         =(r.isolation_domain_id,r.session_id,r.checkpoint_id,r.correlation_id,r.phase)
       WHERE r.isolation_domain_id=$1 AND r.session_id=$2 AND r.checkpoint_id=$3 AND r.prior_attempt=$4
-        AND c.correlation_id=r.prior_attempt AND d.action='replaceOfflineOwner' AND d.outcome='allowed' AND d.actor_id='synthetic_owner'`,
-		fixture.Scope.IsolationDomainID, fixture.Scope.SessionID, fixture.CheckpointID, input.Fence.AttemptID).Scan(&receipts)
+        AND c.correlation_id=r.prior_attempt AND d.action=$5 AND d.outcome='allowed' AND d.actor_id='synthetic_owner'`,
+		fixture.Scope.IsolationDomainID, fixture.Scope.SessionID, fixture.CheckpointID, input.Fence.AttemptID, action).Scan(&receipts)
 	if err != nil || receipts != 1 {
 		t.Fatal("missing scoped recovery history", err)
 	}
@@ -299,34 +330,7 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		t.Fatal("open replacement pool")
 	}
 	defer pool.Close()
-	target := f.target()
-	actor, err := authn.NewDevelopmentAuthenticator(authn.DevelopmentConfig{BearerToken: bytes.Clone(f.Credential[:]), PrincipalID: "synthetic_owner", IsolationDomainID: target.IsolationDomainID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy, err := authz.NewHistoryCheckpointPolicy(target, "offline", []byte(`permit(principal,action,resource);`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ring := persistence.CheckpointKeyring{Active: 1, Keys: map[int64][32]byte{1: f.Key}, Retention: time.Hour}
-	if mode != "save" {
-		ring.Active = 2
-		ring.Keys[2] = f.NextKey
-	}
-	store, err := persistence.NewRotatingCheckpointStore(persistence.NewRepository(pool), actor, func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return policy }, ring)
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := `permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"replaceOfflineOwner",resource)`
-	if mode == "denied" {
-		source += ` when {context.phase == "entry"}`
-	}
-	recovery, err := authz.NewOwnerRecoveryPolicy(target, "recovery", []byte(source+";"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	store = store.WithNativeHistory().WithOwnerRecovery(func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return recovery }, f.Witness)
-	vault := codex.NewWorkspaceVault(store)
+	vault := f.vault(t, pool, mode)
 	if nativeBinaryDigest(t, binary) != f.Scope.RuntimeDigest {
 		t.Fatal("runtime changed")
 	}
@@ -369,44 +373,15 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		}
 		launcher = codex.NewOfflinePipeLauncher(os.NewFile(3, "request"), response, os.NewFile(5, "exit"))
 	}
-	switch mode {
-	case "fenced":
-		if session, err := vault.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher); session != nil || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
-			t.Fatal("retired owner remained observable", err)
-		}
-		return
-	case "unconfirmed", "denied", "replace", "stale":
-		session, err := vault.ReplaceStoppedOwner(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
-		want := persistence.ErrCheckpointUnavailable
-		if mode == "denied" {
-			want = authz.ErrDenied
-		}
-		if mode == "replace" {
-			want = codex.ErrStartupUnconfirmed
-		}
-		if session != nil || !errors.Is(err, want) {
-			t.Fatal("unexpected owner replacement result", err)
-		}
-		return
-	}
 	if mode != "observe" {
-		session, err := vault.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
-		want := codex.ErrCheckpoint
-		switch mode {
-		case "replay":
-			want = persistence.ErrCheckpointUnavailable
-		case "restore":
-			want = codex.ErrStartupUnconfirmed
-		case "occupied", "drift":
-		default:
-			t.Fatal("unknown fixture mode")
-		}
-		if !errors.Is(err, want) || session != nil {
-			t.Fatal("unexpected startup result", err)
-		}
+		f.expectStartupFailure(t, ctx, mode, vault, launcher)
 		return
 	}
-	if retry, err := vault.StartWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], rejectLauncher{t}); retry != nil || !errors.Is(err, codex.ErrCheckpoint) {
+	retryStart := vault.StartWorkspaceRestore
+	if f.Host != "" {
+		retryStart = vault.RecoverOnHost
+	}
+	if retry, err := retryStart(ctx, f.Scope, f.CheckpointID, f.Credential[:], rejectLauncher{t}); retry != nil || !errors.Is(err, codex.ErrCheckpoint) {
 		t.Fatal("retried ambiguous native launch", err)
 	}
 	session, err := vault.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
@@ -429,11 +404,12 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if err != nil {
 		t.Fatal("checkpoint after recovery", err)
 	}
-	target.CheckpointID = identity.New("cpt")
-	policy, err = authz.NewHistoryCheckpointPolicy(target, "next", []byte(`permit(principal,action == DataGround::Action::"saveHistoryCheckpoint",resource);`))
-	if err != nil {
-		t.Fatal(err)
+	f.CheckpointID = identity.New("cpt")
+	if f.Host != "" {
+		f.Route = authz.HostRoute{Source: f.Host, Destination: identity.New("hst"), WitnessKey: f.Witness}
 	}
+	target := f.target()
+	vault = f.vault(t, pool, "next")
 	if err := vault.Persist(ctx, checkpoint, target.CheckpointID, f.Credential[:]); err != nil {
 		t.Fatal("persist after recovery", err)
 	}
@@ -441,6 +417,117 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	if err := pool.QueryRow(ctx, `SELECT key_generation FROM offline_checkpoints
         WHERE isolation_domain_id=$1 AND session_id=$2 AND checkpoint_id=$3`, target.IsolationDomainID, target.SessionID, target.CheckpointID).Scan(&generation); err != nil || generation != 2 {
 		t.Fatal("missing rotated checkpoint", err)
+	}
+}
+
+func (f supervisorFixture) vault(t *testing.T, pool *pgxpool.Pool, mode string) *codex.OfflineVault {
+	t.Helper()
+	target := f.target()
+	actor, err := authn.NewDevelopmentAuthenticator(authn.DevelopmentConfig{BearerToken: bytes.Clone(f.Credential[:]), PrincipalID: "synthetic_owner", IsolationDomainID: target.IsolationDomainID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPolicy := authz.NewHistoryCheckpointPolicy
+	if f.Host != "" {
+		newPolicy = authz.NewHostedCheckpointPolicy
+	}
+	access := `permit(principal,action,resource);`
+	if mode == "next" {
+		save := authz.SaveHistoryCheckpoint
+		if f.Host != "" {
+			save = authz.SaveHostedCheckpoint
+		}
+		access = `permit(principal,action == DataGround::Action::"` + string(save) + `",resource);`
+	}
+	policy, err := newPolicy(target, "offline", []byte(access))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring := persistence.CheckpointKeyring{Active: 1, Keys: map[int64][32]byte{1: f.Key}, Retention: time.Hour}
+	if mode != "save" {
+		ring.Active = 2
+		ring.Keys[2] = f.NextKey
+	}
+	store, err := persistence.NewRotatingCheckpointStore(persistence.NewRepository(pool), actor, func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return policy }, ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := `permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"replaceOfflineOwner",resource)`
+	newRecovery := authz.NewOwnerRecoveryPolicy
+	if f.Host != "" {
+		newRecovery = authz.NewHostRecoveryPolicy
+		source = `permit(principal == DataGround::User::"synthetic_owner",action == DataGround::Action::"recoverHostedCheckpoint",resource) when {context.hostID==context.destinationHostID}`
+	}
+	if mode == "denied" {
+		source += ` when {context.phase == "entry"}`
+	}
+	recovery, err := newRecovery(target, "recovery", []byte(source+";"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(context.Context, authz.CheckpointTarget) *authz.CheckpointPolicy { return recovery }
+	if f.Host != "" {
+		store, err = store.WithHostRecovery(f.Route, f.Host, resolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		store = store.WithNativeHistory().WithOwnerRecovery(resolve, f.Witness)
+	}
+
+	return codex.NewWorkspaceVault(store)
+}
+
+func (f supervisorFixture) expectStartupFailure(t *testing.T, ctx context.Context, mode string, vault *codex.OfflineVault, launcher codex.OfflineLauncher) {
+	t.Helper()
+	switch mode {
+	case "fenced":
+		if session, err := vault.ObserveWorkspaceRestore(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher); session != nil || !errors.Is(err, persistence.ErrCheckpointUnavailable) {
+			t.Fatal("retired owner remained observable", err)
+		}
+		return
+	case "unconfirmed", "denied", "replace", "stale":
+		replace := vault.ReplaceStoppedOwner
+		want := persistence.ErrCheckpointUnavailable
+		if f.Host != "" {
+			replace = vault.RecoverOnHost
+			if f.Host == f.Route.Source {
+				want = authz.ErrInvalid
+			}
+			if mode == "stale" {
+				want = codex.ErrCheckpoint
+			}
+		}
+		session, err := replace(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
+		if mode == "denied" {
+			want = authz.ErrDenied
+		}
+		if mode == "replace" {
+			want = codex.ErrStartupUnconfirmed
+		}
+		if session != nil || !errors.Is(err, want) {
+			t.Fatal("unexpected owner replacement result", err)
+		}
+		return
+	}
+
+	begin := vault.StartWorkspaceRestore
+	if f.Host != "" && mode == "replay" {
+		begin = vault.RecoverOnHost
+	}
+	session, err := begin(ctx, f.Scope, f.CheckpointID, f.Credential[:], launcher)
+	want := codex.ErrCheckpoint
+	switch mode {
+	case "replay":
+		want = persistence.ErrCheckpointUnavailable
+	case "restore":
+		want = codex.ErrStartupUnconfirmed
+	case "occupied", "drift":
+	default:
+		t.Fatal("unknown fixture mode")
+	}
+	if !errors.Is(err, want) || session != nil {
+		t.Fatal("unexpected startup result", err)
 	}
 }
 

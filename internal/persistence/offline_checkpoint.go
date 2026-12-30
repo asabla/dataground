@@ -80,6 +80,15 @@ func (s OfflineCheckpointStore) WithHostRecovery(route authz.HostRoute, localHos
 	return &s, nil
 }
 
+// CheckpointHostID pins the launcher to the same placement as the store.
+// An empty ID selects the original single-host transport.
+func (s *OfflineCheckpointStore) CheckpointHostID() string {
+	if s == nil {
+		return ""
+	}
+	return s.localHost
+}
+
 func (s *OfflineCheckpointStore) hosted() bool { return s != nil && s.localHost != "" }
 func (s *OfflineCheckpointStore) destination() bool {
 	return s.hosted() && s.localHost == s.route.Destination

@@ -3,6 +3,7 @@ package codex_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/asabla/dataground/internal/authz"
+	"github.com/asabla/dataground/internal/identity"
 	"github.com/asabla/dataground/internal/runtime/codex"
 )
 
@@ -47,7 +49,7 @@ func awaitContainerLoss(t *testing.T, ctx context.Context, scope codex.OfflineSc
 }
 
 // Run from the CI host with the exact test executable mounted in each
-// container. Only the disposable workspace, home and database survive.
+// container. Both cases retain PostgreSQL. Only the first shares scratch.
 func TestNativeCodexContainerLoss(t *testing.T) {
 	image := os.Getenv("DATAGROUND_TEST_RECOVERY_IMAGE")
 	if image == "" {
@@ -59,6 +61,11 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 		os.Getenv("DATAGROUND_TEST_CHECKPOINT_DATABASE_URL") == "" || os.Getenv("DATAGROUND_TEST_CODEX_SESSION_BINARY") == "" {
 		t.Fatal("missing pinned recovery fixture")
 	}
+	t.Run("retained-scratch", func(t *testing.T) { exerciseContainerLoss(t, image, socket, false) })
+	t.Run("fresh-host", func(t *testing.T) { exerciseContainerLoss(t, image, socket, true) })
+}
+
+func exerciseContainerLoss(t *testing.T, image, socket string, freshHost bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	executable, err := os.Executable()
@@ -83,21 +90,28 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 		}
 	}
 	validID := regexp.MustCompile(`^[a-f0-9]{64}$`)
-	scratch := docker("volume", "create")
-	if !validID.MatchString(scratch) {
-		t.Fatal("unexpected volume identity")
+	// Each host gets a private tmpfs that disappears with the container.
+	// The local replacement case keeps its original named volume.
+	scratchFlag, scratch := "--tmpfs", "/tmp:rw,exec,size=256m"
+	if !freshHost {
+		volume := docker("volume", "create")
+		if !validID.MatchString(volume) {
+			t.Fatal("unexpected volume identity")
+		}
+		defer cleanup("volume", "rm", volume)
+		scratchFlag, scratch = "--mount", "type=volume,source="+volume+",target=/tmp"
 	}
-	defer cleanup("volume", "rm", scratch)
 	create := func(stage string) string {
 		t.Helper()
-		id := docker("create", "-i", "--network", "none", "--read-only", "--restart=no",
+		args := []string{"create", "-i", "--network", "none", "--read-only", "--restart=no",
 			"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-			"--mount", "type=volume,source="+scratch+",target=/tmp",
-			"--mount", "type=volume,source="+socket+",target=/run/fixture-db,readonly",
-			"--mount", "type=bind,source="+executable+",target=/opt/dataground-session-tests,readonly",
+			scratchFlag, scratch,
+			"--mount", "type=volume,source=" + socket + ",target=/run/fixture-db,readonly",
+			"--mount", "type=bind,source=" + executable + ",target=/opt/dataground-session-tests,readonly",
 			"--env", "DATAGROUND_TEST_CHECKPOINT_DATABASE_URL", "--env", "DATAGROUND_TEST_CODEX_SESSION_BINARY",
-			"--env", "DATAGROUND_CHECKPOINT_STAGE="+stage,
-			"--entrypoint", "/opt/dataground-session-tests", image, "-test.run=^TestNativeCodexDurableCheckpoint$", "-test.timeout=100s")
+			"--env", "DATAGROUND_CHECKPOINT_STAGE=" + stage,
+			"--entrypoint", "/opt/dataground-session-tests", image, "-test.run=^TestNativeCodexDurableCheckpoint$", "-test.timeout=100s"}
+		id := docker(args...)
 		if !validID.MatchString(id) {
 			t.Fatal("unexpected container identity")
 		}
@@ -105,6 +119,10 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 	}
 	fixture, private := newSupervisorFixture(t)
 	defer clear(private)
+	if freshHost {
+		fixture.Route = authz.HostRoute{Source: identity.New("hst"), Destination: identity.New("hst"), WitnessKey: fixture.Witness}
+		fixture.Host = fixture.Route.Source
+	}
 	input := recoveryInput{Fixture: fixture}
 	start := func(id string) *exec.Cmd {
 		t.Helper()
@@ -141,7 +159,7 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 	}()
 	var notice launchNotice
 	if err := json.NewDecoder(io.LimitReader(stdout, 4096)).Decode(&notice); err != nil ||
-		notice.Launch.Target != fixture.target() || !notice.Scope.MatchesLaunchForTest(notice.Launch) ||
+		notice.Launch.HostID != fixture.Host || notice.Launch.Target != fixture.target() || !notice.Scope.MatchesLaunchForTest(notice.Launch) ||
 		notice.Scope.WorkingDir != "/tmp/"+fixture.Scope.SessionID+"/workspace" {
 		t.Fatal("missing exact retained launch")
 	}
@@ -165,7 +183,17 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 	removed = true
 	input.Fixture.Scope = notice.Scope
 	input.Fence = authz.OwnerFence{Target: notice.Launch.Target, AttemptID: notice.Launch.AttemptID, Binding: notice.Launch.Binding}
-	input.Signature = signFence(t, private, input.Fence)
+	if freshHost {
+		input.Fixture.Host = fixture.Route.Destination
+		msg, err := input.Fence.HostSigningBytes(fixture.Route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.Signature = [64]byte(ed25519.Sign(private, msg))
+		clear(private)
+	} else {
+		input.Signature = signFence(t, private, input.Fence)
+	}
 	replacement := create("recovery")
 	defer cleanup("rm", "-fv", replacement)
 	out, err := start(replacement).CombinedOutput()

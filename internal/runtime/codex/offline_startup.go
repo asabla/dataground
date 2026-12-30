@@ -12,6 +12,7 @@ import (
 // commits a unique launch before releasing the archive, then a unique attachment
 // before releasing the continuation. Observation never releases either.
 type WorkspaceStartupStore interface {
+	RecoverHostStartup(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, string, error)
 	ReplaceWorkspaceStartup(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) (string, error)
 	BeginWorkspaceStartup(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) ([]byte, string, error)
 	PendingWorkspaceStartup(context.Context, authz.CheckpointTarget, []byte, func(context.Context) ([32]byte, error)) (string, error)
@@ -21,6 +22,7 @@ type WorkspaceStartupStore interface {
 var ErrStartupUnconfirmed = errors.New("offline startup unconfirmed")
 
 type OfflineLaunch struct {
+	HostID    string `json:",omitempty"`
 	Target    authz.CheckpointTarget
 	AttemptID string
 	Binding   [32]byte
@@ -43,12 +45,35 @@ type OfflineLauncher interface {
 // StartWorkspaceRestore issues at most one launch. On a lost acknowledgement
 // call ObserveWorkspaceRestore with the same scope and original identity.
 func (v *OfflineVault) StartWorkspaceRestore(ctx context.Context, scope OfflineScope, id string, credential []byte, launcher OfflineLauncher) (*OfflineSession, error) {
+	return v.installAndLaunch(ctx, scope, id, credential, launcher, false)
+}
+
+// RecoverOnHost reconstructs both trees on fresh scratch after a signed
+// cross-host fence. An interrupted installation cannot repeat the release.
+func (v *OfflineVault) RecoverOnHost(ctx context.Context, scope OfflineScope, id string, credential []byte, launcher OfflineLauncher) (*OfflineSession, error) {
+	if v == nil || v.hostID == "" || !v.history {
+		return nil, ErrCheckpoint
+	}
+	return v.installAndLaunch(ctx, scope, id, credential, launcher, true)
+}
+
+func (v *OfflineVault) installAndLaunch(ctx context.Context, scope OfflineScope, id string, credential []byte, launcher OfflineLauncher, recovery bool) (*OfflineSession, error) {
 	target := scope.target(id)
-	if ctx == nil || v == nil || v.startup == nil || !target.Valid() || launcher == nil {
+	if ctx == nil || v == nil || v.startup == nil || launcher == nil || !target.Valid() {
 		return nil, ErrCheckpoint
 	}
 	destination := workspaceDestination{scope: scope, withWorkspace: true, history: v.history}
-	archive, attempt, err := v.startup.BeginWorkspaceStartup(ctx, target, credential, destination.verify)
+	begin := v.startup.BeginWorkspaceStartup
+	if recovery {
+		begin = v.startup.RecoverHostStartup
+	}
+	archive, attempt, err := begin(ctx, target, credential, func(ctx context.Context) ([32]byte, error) {
+		binding, err := destination.verify(ctx)
+		if err == nil && recovery && !destination.missing {
+			return [32]byte{}, ErrCheckpoint
+		}
+		return binding, err
+	})
 	defer clear(archive)
 	if err != nil {
 		return nil, err
@@ -104,7 +129,7 @@ func (v *OfflineVault) attach(ctx context.Context, scope OfflineScope, target au
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	expected := OfflineLaunch{Target: target, AttemptID: attempt, Binding: binding}
+	expected := OfflineLaunch{HostID: v.hostID, Target: target, AttemptID: attempt, Binding: binding}
 	transport, err := acquire(ctx, expected)
 	if err != nil || transport.Launch != expected || transport.Session == nil {
 		if transport.Session != nil {

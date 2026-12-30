@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/asabla/dataground/internal/authz"
 	"github.com/asabla/dataground/internal/execution"
 	"github.com/asabla/dataground/internal/identity"
 )
@@ -154,4 +155,33 @@ func (o *OfflineProcessOwner) RetainedLaunchForTest() (OfflineLaunch, error) {
 func (s OfflineScope) MatchesLaunchForTest(ref OfflineLaunch) bool {
 	digest, err := s.scopeDigest()
 	return err == nil && digest == ref.Binding && s.target(ref.Target.CheckpointID) == ref.Target
+}
+
+func TestOfflineHostedOwnerRejectsMisdirectedLaunch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	scope := OfflineScope{IsolationDomainID: identity.New("iso"), SessionID: identity.New("ses"), WorkingDir: filepath.Join(t.TempDir(), "workspace"), RuntimeDigest: [32]byte{1}, WorkspaceDigest: [32]byte{2}}
+	route := authz.HostRoute{Source: identity.New("hst"), Destination: identity.New("hst"), WitnessKey: [32]byte{1}}
+	id := identity.New("cpt")
+	launched := false
+	owner, err := NewHostedProcessOwner(scope, id, route, route.Destination, func(context.Context) (execution.RuntimeSession, error) {
+		launched = true
+		return nil, ErrStartupUnconfirmed
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	digest, err := scope.scopeDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"", route.Source, identity.New("hst")} {
+		ref := OfflineLaunch{Target: scope.target(id), Binding: digest, AttemptID: identity.New("cor"), HostID: host}
+		pipe, done := ownerPipes(t, ctx, owner, false)
+		result, err := pipe.Launch(ctx, ref)
+		if !errors.Is(<-done, ErrStartupUnconfirmed) || result.Session != nil || !errors.Is(err, ErrStartupUnconfirmed) || launched {
+			t.Fatal("wrong host admitted a launch", err)
+		}
+	}
 }
