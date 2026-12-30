@@ -161,23 +161,28 @@ func (o *OfflineProcessOwner) Serve(ctx context.Context, in, out, exit *os.File)
 		_ = session.Close()
 		return ErrStartupUnconfirmed
 	}
-	o.relayOffline(ctx, session, in, out, exit)
+	relayErr := o.relayOffline(ctx, session, in, out, exit)
 	_, err = exit.Write([]byte{exitConfirmed})
+	if relayErr != nil {
+		return relayErr
+	}
 	return err
 }
 
-func (o *OfflineProcessOwner) relayOffline(ctx context.Context, session execution.RuntimeSession, in, out, exit *os.File) {
+func (o *OfflineProcessOwner) relayOffline(ctx context.Context, session execution.RuntimeSession, in, out, exit *os.File) error {
 	var resumeID atomic.Uint64
 	var workers sync.WaitGroup
 	finished := make(chan struct{}, 3)
+	var requestErr, responseErr error
 	// A pipe read may split or coalesce JSONL frames. Keep the native
 	// writer's one-request-per-write contract across the process boundary.
 	workers.Go(func() {
 		scanner := bufio.NewScanner(in)
 		scanner.Buffer(make([]byte, 64<<10), maxFrameBytes+1)
 		for scanner.Scan() {
-			if o.observer != nil {
-				o.observer.sent(scanner.Bytes())
+			if o.observer != nil && !o.observer.sent(scanner.Bytes()) {
+				requestErr = ErrCheckpoint
+				break
 			}
 			if resumeID.Load() == 0 {
 				var request struct {
@@ -200,7 +205,7 @@ func (o *OfflineProcessOwner) relayOffline(ctx context.Context, session executio
 		finished <- struct{}{}
 	})
 	workers.Go(func() {
-		o.forwardResponses(session.Output(), out, exit, &resumeID)
+		responseErr = o.forwardResponses(ctx, session.Output(), out, exit, &resumeID)
 		finished <- struct{}{}
 	})
 	workers.Go(func() { _, _ = io.Copy(io.Discard, session.Errors()) })
@@ -214,8 +219,12 @@ func (o *OfflineProcessOwner) relayOffline(ctx context.Context, session executio
 	_ = session.Close()
 	workers.Wait()
 	if o.observer != nil {
-		o.observer.finish(o.ref)
+		o.observer.finish()
 	}
+	if requestErr != nil {
+		return requestErr
+	}
+	return responseErr
 }
 
 // OfflinePipeLauncher belongs to one supervisor. The control exchange ends

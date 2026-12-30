@@ -53,7 +53,7 @@ func (o *OfflineProcessOwner) confirmResume(frame []byte, id uint64) (resumeProo
 	return proof, true
 }
 
-func (o *OfflineProcessOwner) forwardResponses(source io.Reader, out, control io.Writer, resumeID *atomic.Uint64) {
+func (o *OfflineProcessOwner) forwardResponses(ctx context.Context, source io.Reader, out, control io.Writer, resumeID *atomic.Uint64) error {
 	scanner := bufio.NewScanner(source)
 	scanner.Buffer(make([]byte, 64<<10), maxFrameBytes)
 	confirmed := false
@@ -61,19 +61,22 @@ func (o *OfflineProcessOwner) forwardResponses(source io.Reader, out, control io
 		if id := resumeID.Load(); id != 0 && !confirmed {
 			if proof, ok := o.confirmResume(scanner.Bytes(), id); ok {
 				if _, err := control.Write(append([]byte{resumeConfirmed}, proof[:]...)); err != nil {
-					return
+					return nil
 				}
 				confirmed = true
 			}
 		}
 		if o.observer != nil {
-			o.observer.received(scanner.Bytes())
+			if err := o.captureResponse(ctx, scanner.Bytes()); err != nil {
+				return err
+			}
 		}
 		frame := append(scanner.Bytes(), '\n')
 		if n, err := out.Write(frame); err != nil || n != len(frame) {
-			return
+			return nil
 		}
 	}
+	return nil
 }
 
 func (s *OfflineSession) requestThread(ctx context.Context, method string, params map[string]any, prior *offlineContinuation) (offlineThread, error) {

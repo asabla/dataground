@@ -37,22 +37,22 @@ func TestOfflineOwnerRequiresExactFollowupEvidence(t *testing.T) {
 	for _, scenario := range []string{"completed", "interrupted", "failed", "wrong host", "missing resume", "wrong prompt", "extra input", "steering", "duplicate start", "lost reply", "wrong reply", "retired turn", "wrong thread", "wrong turn", "no terminal", "duplicate status", "duplicate reply ID", "conflicting terminal", "unknown"} {
 		t.Run(scenario, func(t *testing.T) {
 			o := OfflineProcessOwner{scope: OfflineScope{WorkingDir: "/private/workspace"}, target: checkpoint, ref: ref, route: route, hostID: route.Destination, retained: &queueSession{}}
+			probe := observationProbe{target: target, route: route}
+			if !errors.Is(o.WatchFollowup(target, nil), ErrCheckpoint) {
+				t.Fatal("missing writer")
+			}
 			if scenario == "wrong host" {
 				o.hostID = route.Source
-				if !errors.Is(o.WatchFollowup(target), ErrCheckpoint) {
+				if !errors.Is(o.WatchFollowup(target, &probe), ErrCheckpoint) {
 					t.Fatal("watched on source")
 				}
 				return
 			}
-			if err := o.WatchFollowup(target); err != nil {
+			if err := o.WatchFollowup(target, &probe); err != nil {
 				t.Fatal(err)
 			}
-			if !errors.Is(o.WatchFollowup(target), ErrCheckpoint) {
+			if !errors.Is(o.WatchFollowup(target, &probe), ErrCheckpoint) {
 				t.Fatal("replaced existing observation")
-			}
-			probe := observationProbe{target: target, route: route}
-			if !errors.Is(o.RecordFollowup(t.Context(), &probe), ErrCheckpoint) {
-				t.Fatal("published incomplete evidence")
 			}
 			if scenario != "missing resume" {
 				response, err := json.Marshal(map[string]any{"id": 1, "result": resumeFixture()})
@@ -94,20 +94,32 @@ func TestOfflineOwnerRequiresExactFollowupEvidence(t *testing.T) {
 			}
 			w.sent([]byte(start))
 			if scenario != "lost reply" {
-				w.received([]byte(reply))
+				_ = o.captureResponse(t.Context(), []byte(reply))
 			}
+			if probe.got.Valid() {
+				t.Fatal("published incomplete evidence")
+			}
+			var err error
 			if scenario != "no terminal" {
-				w.received([]byte(terminal))
+				err = o.captureResponse(t.Context(), []byte(terminal))
 			}
 			if scenario == "conflicting terminal" {
-				w.received([]byte(strings.Replace(terminal, `"completed"`, `"failed"`, 1)))
+				first := probe.got
+				err = o.captureResponse(t.Context(), []byte(strings.Replace(terminal, `"completed"`, `"failed"`, 1)))
+				if !errors.Is(err, ErrCheckpoint) || first.Status != "completed" || probe.got != first {
+					t.Fatal("overwrote the first terminal frame")
+				}
+				return
 			}
-			w.finish(ref)
-			if w.thread != "" || w.turn != "" || len(w.retired) != 0 {
-				t.Fatal("retained native identity")
+			w.finish()
+			if w.thread != "" || w.turn != "" || len(w.retired) != 0 || w.writer != nil {
+				t.Fatal("retained native identity or writer")
 			}
-			err := o.RecordFollowup(t.Context(), &probe)
 			switch scenario {
+			case "no terminal":
+				if probe.got.Valid() {
+					t.Fatal("published absent completion")
+				}
 			case "completed", "failed", "interrupted":
 				if err != nil || probe.got.Status != scenario || probe.got.LaunchID != ref.AttemptID || probe.got.Binding != ref.Binding {
 					t.Fatal("lost observation", err)

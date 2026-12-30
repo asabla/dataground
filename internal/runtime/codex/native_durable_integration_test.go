@@ -246,10 +246,17 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	run("stale")
 	fault := ""
 	reads := 2
-	if fixture.LoseWorker {
-		if err := owner.WatchFollowup(fixture.followupTarget(t)); err != nil {
+	if fixture.Host != "" {
+		observer, err := persistence.OpenPool(ctx, url)
+		if err != nil {
+			t.Fatal("owner pool unavailable")
+		}
+		defer observer.Close()
+		if err := owner.WatchFollowup(fixture.followupTarget(t), persistence.NewRepository(observer)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if fixture.LoseWorker {
 		fault = "lost-worker"
 		reads = 1
 	}
@@ -267,15 +274,6 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	}
 	if fixture.LoseWorker {
 		fixture.Invocation = fixture.claimRecovery(t, ctx, url)
-		run("pending")
-		observer, err := persistence.OpenPool(ctx, url)
-		if err != nil {
-			t.Fatal("owner pool unavailable")
-		}
-		defer observer.Close()
-		if err := owner.RecordFollowup(ctx, persistence.NewRepository(observer)); err != nil {
-			t.Fatal("missing owner evidence", err)
-		}
 		run("reconciled")
 		run("reconciled")
 	}
