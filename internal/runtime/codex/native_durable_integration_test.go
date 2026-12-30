@@ -33,10 +33,42 @@ type supervisorFixture struct {
 	Witness                  [ed25519.PublicKeySize]byte
 }
 
+func newSupervisorFixture(t *testing.T) (supervisorFixture, ed25519.PrivateKey) {
+	t.Helper()
+	fixture := supervisorFixture{CheckpointID: identity.New("cpt"), Scope: codex.OfflineScope{IsolationDomainID: identity.New("iso"), SessionID: identity.New("ses")}}
+	rand.Read(fixture.Key[:])
+	rand.Read(fixture.Credential[:])
+	rand.Read(fixture.NextKey[:])
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.Witness = [32]byte(public)
+	return fixture, private
+}
+
+func (f supervisorFixture) target() authz.CheckpointTarget {
+	return authz.CheckpointTarget{IsolationDomainID: f.Scope.IsolationDomainID, SessionID: f.Scope.SessionID, CheckpointID: f.CheckpointID}
+}
+
+func signFence(t *testing.T, private ed25519.PrivateKey, fence authz.OwnerFence) [64]byte {
+	t.Helper()
+	message, err := fence.SigningBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(private)
+	return [64]byte(ed25519.Sign(private, message))
+}
+
 func TestNativeCodexDurableCheckpoint(t *testing.T) {
+	stage := os.Getenv("DATAGROUND_CHECKPOINT_STAGE")
 	url := os.Getenv("DATAGROUND_TEST_CHECKPOINT_DATABASE_URL")
 	binary := os.Getenv("DATAGROUND_TEST_CODEX_SESSION_BINARY")
 	if url == "" || binary == "" {
+		if stage != "" {
+			t.Fatal("missing recovery container configuration")
+		}
 		t.Skip("requires a disposable checkpoint database and pinned Codex binary")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -57,40 +89,37 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	if err := persistence.MigrateUp(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	var input recoveryInput
+	var private ed25519.PrivateKey
+	var root string
+	switch stage {
+	case "":
+		root, err = filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.Fixture, private = newSupervisorFixture(t)
+		defer clear(private)
+	case "victim", "recovery":
+		if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil || !input.Fixture.target().Valid() {
+			t.Fatal("missing container fixture")
+		}
+		root = filepath.Join("/tmp", input.Fixture.Scope.SessionID)
+		if stage == "victim" {
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	default:
+		t.Fatal("unknown recovery stage")
 	}
+	fixture := input.Fixture
 	workspace := filepath.Join(root, "workspace")
-	for _, dir := range []string{workspace, filepath.Join(root, "home")} {
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	home := filepath.Join(root, "home")
 	path := filepath.Join(workspace, "fixture.txt")
-	write := func(content string) {
-		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
-			t.Fatal(err)
-		}
+	if stage == "recovery" && fixture.Scope.WorkingDir != workspace {
+		t.Fatal("wrong recovery workspace")
 	}
-	write("original")
-	digest, err := codex.OfflineWorkspaceDigest(ctx, workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture := supervisorFixture{CheckpointID: identity.New("cpt"), Scope: codex.OfflineScope{
-		IsolationDomainID: identity.New("iso"), SessionID: identity.New("ses"), WorkingDir: workspace,
-		WorkspaceDigest: digest, RuntimeDigest: nativeBinaryDigest(t, binary),
-	}}
-	rand.Read(fixture.Key[:])
-	rand.Read(fixture.Credential[:])
-	rand.Read(fixture.NextKey[:])
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer clear(private)
-	fixture.Witness = [32]byte(public)
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -111,22 +140,11 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 			t.Fatalf("supervisor %s: %v %s", mode, err, out)
 		}
 	}
-	run("save")
-	home := filepath.Join(root, "home")
-	run("occupied")
-	if err := os.RemoveAll(home); err != nil {
-		t.Fatal(err)
+	if stage != "recovery" {
+		fixture.prepare(t, ctx, binary, root, run)
 	}
-	write("changed")
-	run("drift")
-	if got, err := os.ReadFile(path); err != nil || string(got) != "changed" {
-		t.Fatal("replaced a changed workspace")
-	}
-	if err := os.RemoveAll(workspace); err != nil {
-		t.Fatal(err)
-	}
-	// Lose each launch acknowledgement. The first owner is fenced and
-	// joined. The replacement survives until a fresh supervisor attaches.
+	// Both launch acknowledgements are lost. A fresh supervisor must
+	// attach to the replacement without starting another process.
 	launch := func(mode string) (*codex.OfflineProcessOwner, *nativeSessionProcess) {
 		t.Helper()
 		var launched *nativeSessionProcess
@@ -152,36 +170,39 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		}
 		return owner, launched
 	}
-	first, unused := launch("restore")
-	run("unconfirmed")
-	stopped, err := first.Retire()
-	if err != nil {
-		t.Fatal(err)
+	if stage != "recovery" {
+		first, unused := launch("restore")
+		run("unconfirmed")
+		unused.input.mu.Lock()
+		untouched := unused.input.initializations == 0 && unused.input.resumes == 0 && unused.input.threads == 0 && unused.input.turns == 0
+		unused.input.mu.Unlock()
+		if !untouched {
+			t.Fatal("first owner sent native input")
+		}
+		if stage == "victim" {
+			awaitContainerLoss(t, ctx, fixture.Scope, first, unused)
+			return
+		}
+		stopped, err := first.Retire()
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-unused.done:
+		case <-ctx.Done():
+			t.Fatal("unconfirmed shutdown")
+		}
+		input.Fence = authz.OwnerFence{Target: stopped.Target, AttemptID: stopped.AttemptID, Binding: stopped.Binding}
+		input.Signature = signFence(t, private, input.Fence)
+	} else {
+		// A fresh supervisor cannot replace even a dead owner before import.
+		run("unconfirmed")
 	}
-	select {
-	case <-unused.done:
-	case <-ctx.Done():
-		t.Fatal("unconfirmed shutdown")
-	}
-	unused.input.mu.Lock()
-	untouched := unused.input.initializations == 0 && unused.input.resumes == 0 && unused.input.threads == 0 && unused.input.turns == 0
-	unused.input.mu.Unlock()
-	if !untouched {
-		t.Fatal("first owner sent native input")
-	}
-	fence := authz.OwnerFence{Target: stopped.Target, AttemptID: stopped.AttemptID, Binding: stopped.Binding}
-	message, err := fence.SigningBytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	signature := [64]byte(ed25519.Sign(private, message))
-	clear(private)
 	pool, err := persistence.OpenPool(ctx, url)
 	if err != nil {
 		t.Fatal("open witness pool")
 	}
-	target := authz.CheckpointTarget{IsolationDomainID: fixture.Scope.IsolationDomainID, SessionID: fixture.Scope.SessionID, CheckpointID: fixture.CheckpointID}
-	err = persistence.NewRepository(pool).RecordOfflineOwnerFence(ctx, target, fixture.Witness, fence, signature)
+	err = persistence.NewRepository(pool).RecordOfflineOwnerFence(ctx, fixture.target(), fixture.Witness, input.Fence, input.Signature)
 	pool.Close()
 	if err != nil {
 		t.Fatal("record owner stop", err)
@@ -224,12 +245,51 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
         =(r.isolation_domain_id,r.session_id,r.checkpoint_id,r.correlation_id,r.phase)
       WHERE r.isolation_domain_id=$1 AND r.session_id=$2 AND r.checkpoint_id=$3 AND r.prior_attempt=$4
         AND c.correlation_id=r.prior_attempt AND d.action='replaceOfflineOwner' AND d.outcome='allowed' AND d.actor_id='synthetic_owner'`,
-		fixture.Scope.IsolationDomainID, fixture.Scope.SessionID, fixture.CheckpointID, stopped.AttemptID).Scan(&receipts)
+		fixture.Scope.IsolationDomainID, fixture.Scope.SessionID, fixture.CheckpointID, input.Fence.AttemptID).Scan(&receipts)
 	if err != nil || receipts != 1 {
 		t.Fatal("missing scoped recovery history", err)
 	}
 	if _, err := os.Lstat(workspace); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("replay installed a second copy")
+	}
+}
+
+func (f *supervisorFixture) prepare(t *testing.T, ctx context.Context, binary, root string, run func(string)) {
+	t.Helper()
+	workspace := filepath.Join(root, "workspace")
+	home := filepath.Join(root, "home")
+	path := filepath.Join(workspace, "fixture.txt")
+	for _, dir := range []string{workspace, home} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write := func(content string) {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("original")
+	digest, err := codex.OfflineWorkspaceDigest(ctx, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Scope.WorkingDir = workspace
+	f.Scope.WorkspaceDigest = digest
+	f.Scope.RuntimeDigest = nativeBinaryDigest(t, binary)
+	run("save")
+	run("occupied")
+	if err := os.RemoveAll(home); err != nil {
+		t.Fatal(err)
+	}
+	write("changed")
+	run("drift")
+	if got, err := os.ReadFile(path); err != nil || string(got) != "changed" {
+		t.Fatal("replaced a changed workspace")
+	}
+	if err := os.RemoveAll(workspace); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -239,7 +299,7 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 		t.Fatal("open replacement pool")
 	}
 	defer pool.Close()
-	target := authz.CheckpointTarget{IsolationDomainID: f.Scope.IsolationDomainID, SessionID: f.Scope.SessionID, CheckpointID: f.CheckpointID}
+	target := f.target()
 	actor, err := authn.NewDevelopmentAuthenticator(authn.DevelopmentConfig{BearerToken: bytes.Clone(f.Credential[:]), PrincipalID: "synthetic_owner", IsolationDomainID: target.IsolationDomainID})
 	if err != nil {
 		t.Fatal(err)

@@ -139,3 +139,19 @@ func TestOfflineOwnerRetirementFencesUnusedTransport(t *testing.T) {
 		t.Fatal("retired owner can still launch or transfer")
 	}
 }
+
+// RetainedLaunchForTest lets the isolated fixture identify the launch before
+// its container dies. This observation alone cannot authorize recovery.
+func (o *OfflineProcessOwner) RetainedLaunchForTest() (OfflineLaunch, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.start != nil || o.retained == nil {
+		return OfflineLaunch{}, ErrStartupUnconfirmed
+	}
+	return o.ref, nil
+}
+
+func (s OfflineScope) MatchesLaunchForTest(ref OfflineLaunch) bool {
+	digest, err := s.scopeDigest()
+	return err == nil && digest == ref.Binding && s.target(ref.Target.CheckpointID) == ref.Target
+}
