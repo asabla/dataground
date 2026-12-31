@@ -17,8 +17,9 @@ import (
 // The outer harness can kill the entire destination PID namespace at either
 // side of the database commit. No terminal status crosses the control pipe.
 type captureNotice struct {
-	Fence authz.OwnerFence
-	Point string
+	EvidenceDigest [32]byte
+	Fence          authz.OwnerFence
+	Point          string
 }
 
 type captureBarrier struct {
@@ -47,7 +48,7 @@ func (b *captureBarrier) RecordFollowupObservation(ctx context.Context, target a
 	// The worker has not received the terminal notification. Never release
 	// that notification if the harness misses its injection window.
 	fence := authz.OwnerFence{Target: target.CheckpointTarget, AttemptID: evidence.LaunchID, Binding: evidence.Binding}
-	if err := json.NewEncoder(os.Stdout).Encode(captureNotice{fence, b.point}); err != nil {
+	if err := json.NewEncoder(os.Stdout).Encode(captureNotice{Fence: fence, Point: b.point, EvidenceDigest: evidence.EvidenceDigest}); err != nil {
 		return err
 	}
 	<-ctx.Done()
@@ -89,28 +90,26 @@ func (input recoveryInput) reconcileAfterLoss(t *testing.T, ctx context.Context,
 		t.Fatal("missing recovery database")
 	}
 	defer pool.Close()
-	var reservations, observations, outcomes int
-	err = pool.QueryRow(ctx, `SELECT count(*),count(e.status),count(o.status)
+	var reservations, observations, outcomes, matching int
+	err = pool.QueryRow(ctx, `SELECT count(*),count(e.status),count(o.status),
+               count(*) FILTER (WHERE e.reservation_id=r.correlation_id AND e.launch_id=$5 AND e.evidence_digest=$6)
         FROM offline_followup_reservations r
         LEFT JOIN offline_followup_observations e USING(isolation_domain_id,session_id,checkpoint_id)
         LEFT JOIN offline_followup_outcomes o USING(isolation_domain_id,session_id,checkpoint_id)
         WHERE r.isolation_domain_id=$1 AND r.session_id=$2 AND r.checkpoint_id=$3 AND r.turn_id=$4`,
-		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, f.followupTarget(t).TurnID).Scan(&reservations, &observations, &outcomes)
-	if err != nil || reservations != 1 || observations != expected || outcomes != 0 {
+		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, f.followupTarget(t).TurnID, input.Fence.AttemptID, input.EvidenceDigest[:]).Scan(&reservations, &observations, &outcomes, &matching)
+	if err != nil || reservations != 1 || observations != expected || matching != expected || outcomes != 0 {
 		t.Fatal("unexpected evidence after process loss", err)
-	}
-	if f.PriorRoute.Valid() {
-		if f.PriorRoute.Destination != f.Route.Source || !f.RecordedOnly || f.PriorRoute.WitnessKey != f.Route.WitnessKey {
-			t.Fatal("wrong replacement placement")
-		}
-		repo := persistence.NewRepository(pool)
-		if err := repo.RecordFollowupFence(ctx, f.followupTarget(t), f.PriorRoute, f.Host, input.Fence, input.Signature); err != nil {
-			t.Fatal("destination fence", err)
-		}
 	}
 	// Moving to a third host expires the lease on the previous destination.
 	// Same-host worker loss expires the local worker's lease instead.
 	f.Invocation = f.claimRecovery(t, ctx, url, !f.PriorRoute.Valid())
+	if f.PriorRoute.Valid() {
+		if input.Signature != ([64]byte{}) {
+			t.Fatal("replacement received witness signature")
+		}
+		f.checkFencedRecovery(t, ctx, pool, mode)
+	}
 	for range 2 {
 		f.run(t, ctx, url, binary, mode)
 	}

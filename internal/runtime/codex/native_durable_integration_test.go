@@ -90,17 +90,10 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		fixture.run(t, ctx, url, binary, mode)
 		return
 	}
-	db, err := persistence.OpenSQL(ctx, url)
-	if err != nil {
-		t.Fatal("open disposable database")
-	}
-	defer db.Close()
-	if err := persistence.MigrateUp(ctx, db); err != nil {
-		t.Fatal(err)
-	}
 	var input recoveryInput
 	var private ed25519.PrivateKey
 	var root string
+	var err error
 	switch stage {
 	case "":
 		root, err = filepath.EvalSymlinks(t.TempDir())
@@ -109,11 +102,20 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		}
 		input.Fixture, private = newSupervisorFixture(t)
 		defer clear(private)
-	case "victim", "recovery", "reconcile":
+	case "victim", "recovery", "fence", "reconcile":
 		if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil || !input.Fixture.target().Valid() {
 			t.Fatal("missing container fixture")
 		}
 		root = filepath.Join("/tmp", input.Fixture.Scope.SessionID)
+		// Neither the witness nor the replacement may bootstrap missing state.
+		switch stage {
+		case "fence":
+			input.fenceDestination(t, ctx, url)
+			return
+		case "reconcile":
+			input.reconcileAfterLoss(t, ctx, url, binary, root)
+			return
+		}
 		if stage == "victim" || (stage == "recovery" && input.Fixture.Host != "") {
 			// Exclusive creation proves the destination did not inherit
 			// the source workspace or its private home.
@@ -124,11 +126,15 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 	default:
 		t.Fatal("unknown recovery stage")
 	}
-	fixture := input.Fixture
-	if stage == "reconcile" {
-		input.reconcileAfterLoss(t, ctx, url, binary, root)
-		return
+	db, err := persistence.OpenSQL(ctx, url)
+	if err != nil {
+		t.Fatal("open disposable database")
 	}
+	defer db.Close()
+	if err := persistence.MigrateUp(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	fixture := input.Fixture
 	if fixture.Host != "" {
 		fixture.Invocation = fixture.claimRecovery(t, ctx, url, false)
 	}

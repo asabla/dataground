@@ -145,13 +145,22 @@ func (s fixtureAdmissionStore) installGrants(t *testing.T, ctx context.Context) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	if err := s.ChangeProviderCredentialGrant(ctx, persistence.ProviderCredentialGrantChange{
-		Contract: persistence.ProviderCredentialGrantContract, IsolationDomainID: p.IsolationDomainID, RevisionID: p.RevisionID,
-		ProviderProfile: "dataground_session_fixture",
-		Purpose:         persistence.ProviderCredentialPurposeAgentInference, Generation: 1, Operation: "activate", ActivatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(5 * time.Minute),
-		ActorID: "fixture", ReasonDigest: reason[:], CorrelationID: identity.New("cor"),
-	}); err != nil {
+	changeFixtureGrant(t, ctx, s.Repository, p.IsolationDomainID, p.RevisionID, 1, "activate")
+}
+
+func changeFixtureGrant(t *testing.T, ctx context.Context, repo *persistence.Repository, domain, revision string, generation int64, operation string) {
+	t.Helper()
+	reason := sha256.Sum256([]byte("disposable synthetic recovery"))
+	change := persistence.ProviderCredentialGrantChange{
+		Contract: persistence.ProviderCredentialGrantContract, IsolationDomainID: domain, RevisionID: revision,
+		ProviderProfile: "dataground_session_fixture", Purpose: persistence.ProviderCredentialPurposeAgentInference,
+		Generation: generation, Operation: operation, ActorID: "fixture", ReasonDigest: reason[:], CorrelationID: identity.New("cor"),
+	}
+	if operation == "activate" {
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		change.ActivatedAt, change.ExpiresAt = now.Add(-time.Minute), now.Add(5*time.Minute)
+	}
+	if err := repo.ChangeProviderCredentialGrant(ctx, change); err != nil {
 		t.Fatal(err)
 	}
 }
