@@ -24,6 +24,7 @@ const (
 )
 
 type recoveryInput struct {
+	WriteFailure   string
 	EvidenceDigest [32]byte
 	CrashAt        string
 	Fixture        supervisorFixture
@@ -74,6 +75,7 @@ func TestNativeCodexContainerLoss(t *testing.T) {
 		beforeObservation, afterObservation,
 		beforeObservation + "-lost-workspace", afterObservation + "-lost-workspace",
 		beforeObservation + "-lost-host", afterObservation + "-lost-host",
+		uncommittedWrite, lostCommitReply,
 	} {
 		t.Run(scenario, func(t *testing.T) { exerciseContainerLoss(t, image, socket, scenario) })
 	}
@@ -83,6 +85,10 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 	freshHost := scenario != "retained-scratch"
 	point, loseHost := strings.CutSuffix(scenario, "-lost-host")
 	point, loseWorkspace := strings.CutSuffix(point, "-lost-workspace")
+	var failure string
+	if scenario == uncommittedWrite || scenario == lostCommitReply {
+		point, loseHost, failure = afterObservation, true, scenario
+	}
 	loseBoth := point == beforeObservation || point == afterObservation
 	retainDestination := loseBoth && !loseWorkspace && !loseHost
 	timeout := 2 * time.Minute
@@ -272,9 +278,17 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 	if loseHost {
 		pair.pauseReplay(t, ctx)
 		runStage("fence")
-		socket = pair.promote(t, ctx)
 		// The replacement cannot replay the witness import.
 		input.Signature = [64]byte{}
+		if failure == "" {
+			socket = pair.promote(t, ctx)
+		} else {
+			input.WriteFailure = failure
+			id := create("inflight")
+			defer cleanup("rm", "-fv", id)
+			socket = pair.interruptWrite(t, ctx, start(id), failure)
+			stage = "retry"
+		}
 	}
 	runStage(stage)
 }

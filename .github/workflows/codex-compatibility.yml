@@ -196,7 +196,7 @@ jobs:
             DATAGROUND_TEST_RECOVERY_IMAGE="$CANDIDATE_IMAGE" \
               DATAGROUND_TEST_RECOVERY_SOCKET="$socket" \
               DATAGROUND_TEST_CODEX_SESSION_BINARY="$codex_binary" \
-              "$RUNNER_TEMP/codex-session-tests" -test.run '^TestNativeCodexContainerLoss$' -test.v -test.timeout=420s
+              "$RUNNER_TEMP/codex-session-tests" -test.run '^TestNativeCodexContainerLoss$' -test.v -test.timeout=600s
           done
 
       - name: Extract checksum-verified OpenShell CLI

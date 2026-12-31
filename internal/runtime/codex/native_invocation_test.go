@@ -253,7 +253,7 @@ func (f supervisorFixture) runFollowup(t *testing.T, ctx context.Context, pool *
 	}
 }
 
-func (f supervisorFixture) assertReconciliation(t *testing.T, ctx context.Context, pool *pgxpool.Pool, vault *codex.OfflineVault, mode string) {
+func (f supervisorFixture) assertReconciliation(t *testing.T, ctx context.Context, pool *pgxpool.Pool, vault *codex.OfflineVault, mode string, transferToken int64) {
 	t.Helper()
 	want := "pending"
 	if mode == "reconciled" {
@@ -291,7 +291,7 @@ func (f supervisorFixture) assertReconciliation(t *testing.T, ctx context.Contex
             =(x.isolation_domain_id,x.session_id,x.checkpoint_id,x.correlation_id)
         WHERE x.isolation_domain_id=$1 AND x.session_id=$2 AND x.checkpoint_id=$3 AND x.fencing_token=$4
           AND d.contract=$5 AND d.outcome='allowed' AND a.source_host=$6 AND a.destination_host=$7 AND a.local_host=$7`,
-		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, f.Invocation.Claim.FencingToken, contract, f.Route.Source, f.Host).Scan(&transfers, &outcomes)
+		f.Scope.IsolationDomainID, f.Scope.SessionID, f.CheckpointID, transferToken, contract, f.Route.Source, f.Host).Scan(&transfers, &outcomes)
 	if err != nil || transfers != 1 || mode == "pending" && outcomes != 0 || mode == "reconciled" && outcomes != 1 {
 		t.Fatal("invalid transfer history", err)
 	}
