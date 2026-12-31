@@ -97,29 +97,45 @@ func (p *recoveryPostgres) require(t *testing.T, parent context.Context, node *r
 	}
 }
 
-// No application writers remain after the witness exits. Require replay through that
-// exact WAL boundary before destroying the old primary and promoting.
+func (p *recoveryPostgres) sql(node *recoveryNode, query string) string {
+	return p.docker("exec", "--user", "postgres", node.id, "psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", "-U", "dataground", "-d", "dg_checkpoint_fixture", "-c", query)
+}
+
+// Pausing replay is asynchronous. Wait for the pause itself before the
+// application writes so that the test cannot pass on a caught-up standby.
+func (p *recoveryPostgres) pauseReplay(t *testing.T, ctx context.Context) {
+	t.Helper()
+	p.sql(p.standby, "SELECT pg_wal_replay_pause()")
+	p.require(t, ctx, p.standby, "paused replay", `SELECT pg_is_in_recovery() AND pg_get_wal_replay_pause_state()='paused'`)
+}
+
+// A received record may still be invisible to readers. Require durable
+// receipt before primary loss and actual replay before promotion.
 func (p *recoveryPostgres) promote(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	primary, standby := p.primary, p.standby
-	boundary := p.docker("exec", "--user", "postgres", primary.id, "psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", "-U", "dataground", "-d", "dg_checkpoint_fixture", "-c",
-		`SELECT system_identifier,timeline_id,pg_current_wal_flush_lsn()
-    FROM pg_control_system(),pg_control_checkpoint() WHERE NOT pg_is_in_recovery()`)
+	boundary := p.sql(primary, `SELECT system_identifier,timeline_id,pg_current_wal_flush_lsn()
+        FROM pg_control_system(),pg_control_checkpoint() WHERE NOT pg_is_in_recovery()`)
 	fields := regexp.MustCompile(`^([0-9]+)\|([1-9][0-9]*)\|([0-9A-F]+/[0-9A-F]+)$`).FindStringSubmatch(boundary)
 	if fields == nil {
 		t.Fatal("invalid primary WAL boundary")
 	}
 	systemID, timeline, flushedLSN := fields[1], fields[2], fields[3]
 	sameCluster := "(SELECT system_identifier FROM pg_control_system()) = " + systemID
-	replayed := "pg_last_wal_replay_lsn() >= '" + flushedLSN + "'::pg_lsn"
-	p.require(t, ctx, standby, "standby replay", "SELECT pg_is_in_recovery() AND "+sameCluster+" AND "+replayed)
+	target := "'" + flushedLSN + "'::pg_lsn"
+	replayed := "pg_last_wal_replay_lsn() >= " + target
+	p.require(t, ctx, standby, "durable receipt with replay lag", `SELECT pg_is_in_recovery()
+        AND pg_get_wal_replay_pause_state()='paused'
+        AND pg_last_wal_receive_lsn() >= `+target+" AND NOT ("+replayed+") AND "+sameCluster)
 	if p.docker("kill", "--signal=KILL", primary.id) != primary.id || p.docker("wait", primary.id) != "137" || p.docker("rm", "-v", primary.id) != primary.id {
 		t.Fatal("primary removal unconfirmed")
 	}
 	primary.removed = true
+	p.sql(standby, "SELECT pg_wal_replay_resume()")
+	p.require(t, ctx, standby, "standby replay after primary loss", "SELECT pg_is_in_recovery() AND "+sameCluster+" AND "+replayed)
 	p.docker("exec", "--user", "postgres", standby.id, "sh", "-ec", `pg_ctl promote -D "$PGDATA" -w -t 30`)
-	p.docker("exec", "--user", "postgres", standby.id, "psql", "-Xqw", "-v", "ON_ERROR_STOP=1", "-U", "dataground", "-d", "dg_checkpoint_fixture", "-c", "CHECKPOINT")
+	p.sql(standby, "CHECKPOINT")
 	p.require(t, ctx, standby, "writable successor", `SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
-    AND (SELECT timeline_id FROM pg_control_checkpoint()) > `+timeline+" AND "+sameCluster+" AND "+replayed)
+        AND (SELECT timeline_id FROM pg_control_checkpoint()) > `+timeline+" AND "+sameCluster+" AND "+replayed)
 	return standby.socket
 }
