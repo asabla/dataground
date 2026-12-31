@@ -24,10 +24,11 @@ const (
 )
 
 type recoveryInput struct {
-	CrashAt   string
-	Fixture   supervisorFixture
-	Fence     authz.OwnerFence
-	Signature [64]byte
+	EvidenceDigest [32]byte
+	CrashAt        string
+	Fixture        supervisorFixture
+	Fence          authz.OwnerFence
+	Signature      [64]byte
 }
 
 // Only the scope and launch reference cross this pipe. The witness private
@@ -201,6 +202,15 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 		}
 		removed = true
 	}
+	runStage := func(stage string) {
+		t.Helper()
+		id := create(stage)
+		defer cleanup("rm", "-fv", id)
+		out, err := start(id).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != "PASS" {
+			t.Fatalf("container %s failed: %v", stage, err)
+		}
+	}
 	var notice launchNotice
 	killAtBarrier("victim", func(decoder *json.Decoder) bool {
 		return decoder.Decode(&notice) == nil && notice.Launch.HostID == fixture.Host &&
@@ -230,6 +240,8 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 			return decoder.Decode(&signal) == nil && signal.Fence.Target == fixture.target() && signal.Point == point &&
 				signal.Fence.Binding == notice.Launch.Binding && signal.Fence.AttemptID != notice.Launch.AttemptID
 		})
+		input.EvidenceDigest = signal.EvidenceDigest
+		input.Fence = signal.Fence
 		if loseHost {
 			// The runner selects the successor only after confirming removal of
 			// the exact destination container. Neither victim sees this placement.
@@ -238,7 +250,6 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			input.Fence = signal.Fence
 			input.Signature = [64]byte(ed25519.Sign(private, msg))
 			clear(private)
 			input.Fixture.PriorRoute = fixture.Route
@@ -249,10 +260,10 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 		input.Fixture.RecordedOnly = loseWorkspace || loseHost
 		stage = "reconcile"
 	}
-	replacement := create(stage)
-	defer cleanup("rm", "-fv", replacement)
-	out, err := start(replacement).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "PASS" {
-		t.Fatalf("container recovery failed: %v", err)
+	if loseHost {
+		runStage("fence")
+		// The replacement cannot replay the witness import.
+		input.Signature = [64]byte{}
 	}
+	runStage(stage)
 }
