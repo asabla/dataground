@@ -270,6 +270,7 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 		stage = "reconcile"
 	}
 	if loseHost {
+		pair.pauseReplay(t, ctx)
 		runStage("fence")
 		socket = pair.promote(t, ctx)
 		// The replacement cannot replay the witness import.

@@ -279,11 +279,11 @@ In `before-commit-lost-host` and `after-commit-lost-host`, the [container harnes
 
 ### Synthetic recovery across PostgreSQL failover
 
-Each lost-host case starts its own [PostgreSQL 18.4 primary and physical standby](../../internal/runtime/codex/native_postgres_failover_test.go) on private Unix sockets with container networking disabled. The runner requires a read-only streaming standby before starting the native session. After the witness exits, it records the primary’s cluster identifier, timeline and flushed write-ahead log position. The standby must belong to that cluster and replay through that position before the runner kills and removes the primary.
+Each lost-host case starts its own [PostgreSQL 18.4 primary and physical standby](../../internal/runtime/codex/native_postgres_failover_test.go) on private Unix sockets with container networking disabled. The runner requires a read-only streaming standby before starting the native session. The runner pauses standby replay before the witness imports the fence and revokes the grant. After the witness exits, it records the primary’s cluster identifier, timeline and flushed write-ahead log position. The standby must belong to the same cluster, have received and flushed WAL through that position, and still be behind it on replay. Only then does the runner kill and remove the primary.
 
-The runner promotes the standby, requires a writable server on a newer timeline with the same cluster identifier and checks the replay position again. Only then does it mount the successor socket in a fresh recovery container. This process runs no migration or witness import. It checks the committed evidence digest or absence of evidence, the fence and the denied provider grant before completing the two recovery reads.
+After primary loss the runner resumes replay. It requires the standby to apply WAL through the captured position while still in recovery before requesting promotion. It then requires a writable server on a newer timeline with the same cluster identifier and checks the replay position again. Only then does it mount the successor socket in a fresh recovery container. This process runs no migration or witness import. It checks the committed evidence digest or absence of evidence, the fence and the denied provider grant before completing the two recovery reads.
 
-This qualifies recovery after confirmed replay with no application writes in flight during promotion. It does not cover a lagging replica, loss of the cluster, automatic routing or physical host fencing.
+This qualifies replay lag with the required WAL already on the standby. It does not cover missing WAL, application writes in flight, loss of the cluster, automatic routing or physical host fencing.
 
 ### Lost native resume acknowledgement
 
