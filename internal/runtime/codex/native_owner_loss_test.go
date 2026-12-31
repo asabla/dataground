@@ -56,8 +56,8 @@ func awaitContainerLoss(t *testing.T, ctx context.Context, scope codex.OfflineSc
 }
 
 // Run from the CI host with the exact test executable mounted in each
-// container. All cases retain PostgreSQL. A second container on the same
-// simulated host can retain its private volume, never another host's files.
+// container. Host loss also replaces the PostgreSQL primary. Only a second
+// container on the same simulated host may retain its private volume.
 func TestNativeCodexContainerLoss(t *testing.T) {
 	image := os.Getenv("DATAGROUND_TEST_RECOVERY_IMAGE")
 	if image == "" {
@@ -85,7 +85,11 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 	point, loseWorkspace := strings.CutSuffix(point, "-lost-workspace")
 	loseBoth := point == beforeObservation || point == afterObservation
 	retainDestination := loseBoth && !loseWorkspace && !loseHost
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	timeout := 2 * time.Minute
+	if loseHost {
+		timeout += time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	executable, err := os.Executable()
 	if err != nil {
@@ -107,6 +111,11 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 		if err := exec.CommandContext(deadline, "docker", args...).Run(); err != nil {
 			t.Errorf("fixture cleanup: %v", err)
 		}
+	}
+	var pair *recoveryPostgres
+	if loseHost {
+		pair = startRecoveryPostgres(t, ctx, docker, cleanup)
+		socket = pair.primary.socket
 	}
 	validID := regexp.MustCompile(`^[a-f0-9]{64}$`)
 	var volume string
@@ -262,6 +271,7 @@ func exerciseContainerLoss(t *testing.T, image, socket, scenario string) {
 	}
 	if loseHost {
 		runStage("fence")
+		socket = pair.promote(t, ctx)
 		// The replacement cannot replay the witness import.
 		input.Signature = [64]byte{}
 	}

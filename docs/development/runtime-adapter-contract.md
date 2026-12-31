@@ -277,6 +277,14 @@ After import, claim a higher lease for the same operation and effect. Configure 
 
 In `before-commit-lost-host` and `after-commit-lost-host`, the [container harness](../../internal/runtime/codex/native_owner_loss_test.go) removes B and its private filesystem before selecting C and signing the second fence. The notice identifies the launch and evidence digest without reporting a terminal status. An independent process imports the fence and revokes the synthetic provider grant. The replacement receives no signature to reimport. It must observe the exact committed evidence or its absence and an audited denial under the revoked generation without writing a transfer or outcome. After a fresh grant, the previous placement must still fail. The replacement verifies that the session directory stays absent, rejects a changed scope and checks the B-to-C route on the transfer receipt. Two reads return `pending` before the observation commits or `completed` after it commits. All three host identities run on one trusted runner. Physical host exclusion and database loss remain unqualified.
 
+### Synthetic recovery across PostgreSQL failover
+
+Each lost-host case starts its own [PostgreSQL 18.4 primary and physical standby](../../internal/runtime/codex/native_postgres_failover_test.go) on private Unix sockets with container networking disabled. The runner requires a read-only streaming standby before starting the native session. After the witness exits, it records the primary’s cluster identifier, timeline and flushed write-ahead log position. The standby must belong to that cluster and replay through that position before the runner kills and removes the primary.
+
+The runner promotes the standby, requires a writable server on a newer timeline with the same cluster identifier and checks the replay position again. Only then does it mount the successor socket in a fresh recovery container. This process runs no migration or witness import. It checks the committed evidence digest or absence of evidence, the fence and the denied provider grant before completing the two recovery reads.
+
+This qualifies recovery after confirmed replay with no application writes in flight during promotion. It does not cover a lagging replica, loss of the cluster, automatic routing or physical host fencing.
+
 ### Lost native resume acknowledgement
 
 The [offline pipe adapter](../../internal/runtime/codex/offline_resume.go) can reconcile a lost `thread/resume` delivery when the process owner received a valid native response. The owner checks the pinned model, fixture provider, workspace, locked approvals, read-only sandbox, disabled network and idle thread. It sends a digest bound to the launch, request ID, native thread and ordered history over the separate private confirmation pipe. Only the trusted owner may write that pipe. The digest conveys no authority on its own.
