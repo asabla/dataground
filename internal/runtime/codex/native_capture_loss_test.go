@@ -55,6 +55,13 @@ func (b *captureBarrier) RecordFollowupObservation(ctx context.Context, target a
 	return ctx.Err()
 }
 
+func requireAbsentScratch(t *testing.T, root string) {
+	t.Helper()
+	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unexpected session scratch", err)
+	}
+}
+
 func (input recoveryInput) reconcileAfterLoss(t *testing.T, ctx context.Context, url, binary, root string) {
 	t.Helper()
 	f := input.Fixture
@@ -74,14 +81,8 @@ func (input recoveryInput) reconcileAfterLoss(t *testing.T, ctx context.Context,
 	if f.RecordedOnly {
 		// A new tmpfs must contain neither the session directory nor its
 		// native home. Reconciliation must leave that tree absent.
-		assertAbsent := func() {
-			t.Helper()
-			if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("unexpected session scratch", err)
-			}
-		}
-		assertAbsent()
-		defer assertAbsent()
+		requireAbsentScratch(t, root)
+		defer requireAbsentScratch(t, root)
 	} else if err := os.RemoveAll(filepath.Join(root, "home")); err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +110,13 @@ func (input recoveryInput) reconcileAfterLoss(t *testing.T, ctx context.Context,
 			t.Fatal("replacement received witness signature")
 		}
 		f.checkFencedRecovery(t, ctx, pool, mode)
+	}
+	if input.WriteFailure != "" {
+		if mode != "reconciled" || !f.PriorRoute.Valid() {
+			t.Fatal("missing committed owner observation")
+		}
+		f.writeDuringFailover(t, ctx, pool)
+		return
 	}
 	for range 2 {
 		f.run(t, ctx, url, binary, mode)

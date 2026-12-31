@@ -102,7 +102,7 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		}
 		input.Fixture, private = newSupervisorFixture(t)
 		defer clear(private)
-	case "victim", "recovery", "fence", "reconcile":
+	case "victim", "recovery", "fence", "reconcile", "inflight", "retry":
 		if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil || !input.Fixture.target().Valid() {
 			t.Fatal("missing container fixture")
 		}
@@ -112,7 +112,13 @@ func TestNativeCodexDurableCheckpoint(t *testing.T) {
 		case "fence":
 			input.fenceDestination(t, ctx, url)
 			return
-		case "reconcile":
+		case "retry":
+			input.retryReconciliation(t, ctx, url, root)
+			return
+		case "reconcile", "inflight":
+			if (stage == "inflight") != (input.WriteFailure != "") {
+				t.Fatal("wrong recovery stage")
+			}
 			input.reconcileAfterLoss(t, ctx, url, binary, root)
 			return
 		}
@@ -375,7 +381,7 @@ func (f supervisorFixture) run(t *testing.T, ctx context.Context, url, binary, m
 	defer pool.Close()
 	vault := f.vault(t, pool, mode)
 	if mode == "pending" || mode == "reconciled" {
-		f.assertReconciliation(t, ctx, pool, vault, mode)
+		f.assertReconciliation(t, ctx, pool, vault, mode, f.Invocation.Claim.FencingToken)
 		return
 	}
 	if nativeBinaryDigest(t, binary) != f.Scope.RuntimeDigest {
